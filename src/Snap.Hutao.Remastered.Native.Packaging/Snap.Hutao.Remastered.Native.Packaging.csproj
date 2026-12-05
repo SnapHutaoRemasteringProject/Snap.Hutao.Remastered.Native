@@ -14,6 +14,8 @@
 
 		<SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
 		<DevelopmentDependency>true</DevelopmentDependency>
+
+		<TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);IncludeNativeOutputsInPackage</TargetsForTfmSpecificContentInPackage>
 	</PropertyGroup>
 
 	<ItemGroup>
@@ -23,19 +25,11 @@
 		</ProjectReference>
 	</ItemGroup>
 
-	<Target Name="CollectNativeOutputs" AfterTargets="Build">
+	<Target Name="IncludeNativeOutputsInPackage">
 		<ItemGroup>
-			<NativeOutputFiles Include="..\Snap.Hutao.Remastered.Native\x64\**\*.dll" />
-			<NativeOutputFiles Include="..\Snap.Hutao.Remastered.Native\obj\x64\**\*.dll" />
-			<NativeOutputFiles Include="..\x64\**\*.dll" />
+			<TfmSpecificPackageFile Include="..\Snap.Hutao.Remastered.Native\$(Platform)\$(Configuration)\*.dll">
+				<PackagePath>runtimes\win-x64\native</PackagePath>
+			</TfmSpecificPackageFile>
 		</ItemGroup>
-
-		<Copy SourceFiles="@(NativeOutputFiles)" DestinationFolder="$(OutputPath)\runtimes\win-x64\native\" SkipUnchangedFiles="true" />
-
-		<Message Text="Collected native outputs: @(NativeOutputFiles)" Importance="high" />
 	</Target>
-
-	<ItemGroup>
-		<Content Include="$(OutputPath)\runtimes\win-x64\native\**\*" PackagePath="runtimes\win-x64\native" />
-	</ItemGroup>
 </Project>
