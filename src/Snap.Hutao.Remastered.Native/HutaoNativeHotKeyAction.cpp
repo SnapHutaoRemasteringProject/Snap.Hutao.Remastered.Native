@@ -1,265 +1,286 @@
 ﻿#include "pch.h"
 #include "HutaoNativeHotKeyAction.h"
-#include "HutaoNativeHotKeyActionCallback.h"
+
 #include "HotKeyCallbackManager.h"
+
 #include <chrono>
+#include <cstdlib>
 #include <thread>
 
-const wchar_t* WINDOW_CLASS_NAME = L"HutaoNativeHotKeyActionWindowClass";
-
-UINT HutaoNativeHotKeyAction::s_nextHotKeyId = 0x4000;
-
-HutaoNativeHotKeyAction::HutaoNativeHotKeyAction(HutaoNativeHotKeyActionKind kind, HutaoNativeHotKeyActionCallback callback, GCHandle userData)
-    : m_kind(kind)
-    , m_callback(callback)
-    , m_userData(userData)
-    , m_modifiers(0)
-    , m_vk(0)
-    , m_enabled(false)
-    , motKeyId(0)
-    , m_hWnd(nullptr)
-    , m_isRunning(false)
+namespace hutao
 {
-    motKeyId = static_cast<int>(++s_nextHotKeyId);
-}
-
-HutaoNativeHotKeyAction::~HutaoNativeHotKeyAction()
-{
-    SetIsEnabled(FALSE);
-    StopAction();
-    
-    if (m_hWnd != nullptr)
+    namespace
     {
-        DestroyWindow(m_hWnd);
-        m_hWnd = nullptr;
-    }
-}
-
-ATOM HutaoNativeHotKeyAction::RegisterWindowClass()
-{
-    WNDCLASSEXW wc = { 0 };
-    wc.cbSize = sizeof(wc);
-    wc.lpfnWndProc = &HutaoNativeHotKeyAction::WndProc;
-    wc.hInstance = GetModuleHandle(nullptr);
-    wc.lpszClassName = WINDOW_CLASS_NAME;
-    wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
-    wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
-    
-    return RegisterClassExW(&wc);
-}
-
-HWND HutaoNativeHotKeyAction::CreateMessageWindow()
-{
-    static ATOM classAtom = RegisterWindowClass();
-    if (classAtom == 0)
-    {
-        return nullptr;
+        constexpr PCWSTR WINDOW_CLASS_NAME = L"SnapHutaoHotKeyMessageWindowClass";
+        constexpr UINT WM_HOTKEY_MESSAGE = WM_HOTKEY;
     }
 
-    HWND hWnd = CreateWindowExW(
-        0,
-        WINDOW_CLASS_NAME,
-        L"HutaoNativeHotKeyActionMessageWindow",
-        WS_OVERLAPPED,
-        0, 0, 0, 0,
-        nullptr,
-        nullptr,
-        GetModuleHandle(nullptr),
-        reinterpret_cast<LPVOID>(this)
-    );
-
-    return hWnd;
-}
-
-LRESULT CALLBACK HutaoNativeHotKeyAction::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
-{
-    if (message == WM_CREATE)
+    ATOM HutaoNativeHotKeyAction::EnsureWindowClass()
     {
-        CREATESTRUCTW* pCreate = reinterpret_cast<CREATESTRUCTW*>(lParam);
-        SetWindowLongPtrW(hWnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(pCreate->lpCreateParams));
-        return 0;
-    }
-
-    HutaoNativeHotKeyAction* pThis = reinterpret_cast<HutaoNativeHotKeyAction*>(GetWindowLongPtrW(hWnd, GWLP_USERDATA));
-    if (pThis != nullptr)
-    {
-        if (message == WM_HOTKEY && pThis->m_vk != 255)
+        static const ATOM atom = []() -> ATOM
         {
-            if (static_cast<int>(wParam) == pThis->motKeyId)
+            WNDCLASSW windowClass{};
+            windowClass.style = 0;
+            windowClass.lpfnWndProc = &HutaoNativeHotKeyAction::WindowProcedure;
+            windowClass.hInstance = nullptr;
+            windowClass.lpszClassName = WINDOW_CLASS_NAME;
+
+            const ATOM result = RegisterClassW(&windowClass);
+            if (!result && GetLastError() == ERROR_CLASS_ALREADY_EXISTS)
             {
-                if (hotKeyCallbackManager.InvokeCallback())
-                {
-                    return 0;
-                }
-                
-                bool wasRunning = pThis->m_isRunning.load();
-                
-                if (wasRunning)
-                {
-                    pThis->StopAction();
-                }
-                else
-                {
-                    pThis->ExecuteAction();
-                }
-                
-                if (pThis->m_callback.has_value())
-                {
-                    pThis->m_callback.value()(!wasRunning ? TRUE : FALSE, pThis->m_userData);
-                }
-                
-                return 0;
+                return 1;
             }
+
+            return result;
+        }();
+
+        return atom;
+    }
+
+    HutaoNativeHotKeyAction::HutaoNativeHotKeyAction(
+        HutaoNativeHotKeyActionKind kind,
+        HutaoNativeHotKeyActionCallback callback,
+        GCHandle userData,
+        HRESULT* result)
+        : m_kind(kind)
+        , m_callback(callback)
+        , m_userData(userData)
+        , m_hotKeyId(GlobalAddAtomW(kind == HutaoNativeHotKeyActionKind::MouseClickRepeatForever
+            ? L"HutaoNativeHotKeyActionKind::MouseClickRepeatForever"
+            : L"HutaoNativeHotKeyActionKind::KeyPressRepeatForever"))
+    {
+        *result = S_OK;
+
+        if (kind != HutaoNativeHotKeyActionKind::MouseClickRepeatForever &&
+            kind != HutaoNativeHotKeyActionKind::KeyPressRepeatForever)
+        {
+            *result = HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+            return;
+        }
+
+        if (!EnsureWindowClass())
+        {
+            *result = HRESULT_FROM_WIN32(GetLastError());
+            return;
+        }
+
+        m_hWnd = CreateWindowExW(
+            0,
+            WINDOW_CLASS_NAME,
+            L"SnapHutaoHotKeyMessageWindow",
+            0,
+            0,
+            0,
+            0,
+            0,
+            HWND_MESSAGE,
+            nullptr,
+            nullptr,
+            this);
+
+        if (!m_hWnd)
+        {
+            *result = HRESULT_FROM_WIN32(GetLastError());
+            return;
+        }
+
+        if (!m_hotKeyId)
+        {
+            *result = HRESULT_FROM_WIN32(GetLastError());
+            return;
+        }
+
+        SetWindowLongPtrW(m_hWnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+    }
+
+    HutaoNativeHotKeyAction::~HutaoNativeHotKeyAction()
+    {
+        StopAction();
+        UnregisterIfRegistered();
+
+        if (m_hWnd)
+        {
+            DestroyWindow(m_hWnd);
+            m_hWnd = nullptr;
+        }
+
+        if (m_hotKeyId)
+        {
+            GlobalDeleteAtom(m_hotKeyId);
         }
     }
 
-    return DefWindowProcW(hWnd, message, wParam, lParam);
-}
-
-void HutaoNativeHotKeyAction::UnregisterHotKey()
-{
-    if (m_hWnd != nullptr && motKeyId != 0)
+    bool HutaoNativeHotKeyAction::HasHotKey() const
     {
-        ::UnregisterHotKey(m_hWnd, motKeyId);
-    }
-}
-
-void HutaoNativeHotKeyAction::RegisterHotKey()
-{
-    if (m_hWnd == nullptr || motKeyId == 0 || m_vk == 0)
-    {
-        return;
+        // 0 is what the managed side sends for "no shortcut assigned"; 255 is
+        // VK__none_. Registering either one reserves the 0/0 combination and
+        // makes the next action fail with ERROR_HOTKEY_ALREADY_REGISTERED.
+        return m_virtualKey != 0 && m_virtualKey != 0xFF;
     }
 
-    ::RegisterHotKey(m_hWnd, motKeyId, m_modifiers, m_vk);
-}
-
-void HutaoNativeHotKeyAction::ExecuteAction()
-{
-    if (m_isRunning.load())
+    bool HutaoNativeHotKeyAction::EnsureRegistered()
     {
-        return;
-    }
-    
-    m_isRunning.store(true);
-    
-    m_actionThread = std::thread([this]() {
-        while (m_isRunning.load())
+        if (m_registered || !m_hWnd || !HasHotKey())
         {
-            if (m_kind == MouseClickRepeatForever)
-            {
-                SimulateMouseClick();
-            }
-            else if (m_kind == KeyPressRepeatForever)
-            {
-                SimulateKeyPress();
-            }
-            
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            return true;
         }
-    });
-}
 
-void HutaoNativeHotKeyAction::StopAction()
-{
-    m_isRunning.store(false);
-    
-    if (m_actionThread.joinable())
-    {
-        m_actionThread.join();
-    }
-}
+        if (!RegisterHotKey(m_hWnd, m_hotKeyId, m_modifiers, m_virtualKey))
+        {
+            return false;
+        }
 
-void HutaoNativeHotKeyAction::SimulateMouseClick()
-{
-    INPUT inputs[2] = {0};
-    
-    inputs[0].type = INPUT_MOUSE;
-    inputs[0].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
-    
-    inputs[1].type = INPUT_MOUSE;
-    inputs[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
-    
-    SendInput(2, inputs, sizeof(INPUT));
-}
-
-void HutaoNativeHotKeyAction::SimulateKeyPress()
-{
-    INPUT inputs[2] = {0};
-    
-    inputs[0].type = INPUT_KEYBOARD;
-    inputs[0].ki.wVk = 0x46;
-    inputs[0].ki.dwFlags = 0;
-    
-    inputs[1].type = INPUT_KEYBOARD;
-    inputs[1].ki.wVk = 0x46; // VK_F
-    inputs[1].ki.dwFlags = KEYEVENTF_KEYUP;
-    
-    SendInput(2, inputs, sizeof(INPUT));
-}
-
-HRESULT __stdcall HutaoNativeHotKeyAction::Update(int modifiers, uint vk)
-{
-    bool wasEnabled = m_enabled;
-    
-    if (wasEnabled)
-    {
-        UnregisterHotKey();
+        m_registered = true;
+        return true;
     }
 
-    m_modifiers = modifiers;
-    m_vk = vk;
-
-    if (wasEnabled)
+    void HutaoNativeHotKeyAction::UnregisterIfRegistered()
     {
-        RegisterHotKey();
+        if (m_hWnd && m_registered)
+        {
+            UnregisterHotKey(m_hWnd, m_hotKeyId);
+        }
+
+        m_registered = false;
     }
 
-    return S_OK;
-}
-
-HRESULT __stdcall HutaoNativeHotKeyAction::GetIsEnabled(BOOL* isEnabled)
-{
-    AssertNonNullAndReturn(isEnabled);
-
-    *isEnabled = m_enabled ? TRUE : FALSE;
-    return S_OK;
-}
-
-HRESULT __stdcall HutaoNativeHotKeyAction::SetIsEnabled(BOOL isEnabled)
-{
-    bool newEnabled = (isEnabled != FALSE);
-
-    if (newEnabled == m_enabled)
+    HRESULT __stdcall HutaoNativeHotKeyAction::Update(int modifiers, uint vk)
     {
+        StopAction();
+        UnregisterIfRegistered();
+
+        m_modifiers = static_cast<UINT>(modifiers);
+        m_virtualKey = vk;
+
+        // The original reserves the hot key regardless of the enabled flag;
+        // the enabled flag only controls whether WM_HOTKEY performs the action.
+        if (!EnsureRegistered())
+        {
+            RETURN_LAST_ERROR_MSG("Failed to register hot key.");
+        }
+
         return S_OK;
     }
 
-    if (newEnabled)
+    HRESULT __stdcall HutaoNativeHotKeyAction::GetIsEnabled(BOOL* isEnabled)
     {
-        if (m_hWnd == nullptr)
+        RETURN_HR_IF_NULL_MSG(E_POINTER, isEnabled, "The argument 'isEnabled' must not be null.");
+        *isEnabled = m_enabled ? TRUE : FALSE;
+        return S_OK;
+    }
+
+    HRESULT __stdcall HutaoNativeHotKeyAction::SetIsEnabled(BOOL isEnabled)
+    {
+        m_enabled = isEnabled != FALSE;
+        return S_OK;
+    }
+
+    LRESULT CALLBACK HutaoNativeHotKeyAction::WindowProcedure(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
+    {
+        auto* self = reinterpret_cast<HutaoNativeHotKeyAction*>(GetWindowLongPtrW(hWnd, GWLP_USERDATA));
+        if (self && message == WM_HOTKEY_MESSAGE && wParam == self->m_hotKeyId)
         {
-            m_hWnd = CreateMessageWindow();
-            if (m_hWnd == nullptr)
+            if (!InvokeHotKeyBeforeSwitchCallback() || !self->m_enabled)
             {
-                HRESULT hr = HRESULT_FROM_WIN32(GetLastError());
-                ThrowForHR(hr, "CreateMessageWindow failed in SetIsEnabled");
-                return hr;
+                return 0;
             }
+
+            const bool wasRunning = self->m_running;
+            if (wasRunning)
+            {
+                self->StopAction();
+            }
+            else
+            {
+                self->StartAction();
+            }
+
+            if (self->m_callback)
+            {
+                self->m_callback(wasRunning ? FALSE : TRUE, self->m_userData);
+            }
+
+            return 0;
         }
 
-        if (m_vk != 0)
-        {
-            RegisterHotKey();
-        }
+        return DefWindowProcW(hWnd, message, wParam, lParam);
     }
-    else
+
+    void HutaoNativeHotKeyAction::StartAction()
     {
-        UnregisterHotKey();
-        StopAction();
+        std::lock_guard lock(m_threadLock);
+        if (m_running)
+        {
+            return;
+        }
+
+        m_running = true;
+        m_thread = std::thread([this]()
+        {
+            srand(static_cast<unsigned>(time(nullptr)));
+            while (m_running)
+            {
+                if (m_kind == HutaoNativeHotKeyActionKind::MouseClickRepeatForever)
+                {
+                    SimulateMouseClick();
+                }
+                else
+                {
+                    SimulateKeyPress();
+                }
+
+                const int delay = rand() % 51 + 100;
+                std::this_thread::sleep_for(std::chrono::milliseconds(delay));
+            }
+        });
     }
 
-    m_enabled = newEnabled;
+    void HutaoNativeHotKeyAction::StopAction()
+    {
+        std::thread thread;
+        {
+            std::lock_guard lock(m_threadLock);
+            if (!m_running)
+            {
+                return;
+            }
 
-    return S_OK;
+            m_running = false;
+            thread = std::move(m_thread);
+        }
+
+        if (thread.joinable())
+        {
+            thread.join();
+        }
+    }
+
+    void HutaoNativeHotKeyAction::SimulateMouseClick()
+    {
+        INPUT inputs[2]{};
+        inputs[0].type = INPUT_MOUSE;
+        inputs[0].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+        inputs[1].type = INPUT_MOUSE;
+        inputs[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
+
+        if (!SendInput(ARRAYSIZE(inputs), inputs, sizeof(INPUT)) && GetLastError() == ERROR_ACCESS_DENIED)
+        {
+            m_running = false;
+        }
+    }
+
+    void HutaoNativeHotKeyAction::SimulateKeyPress()
+    {
+        INPUT inputs[2]{};
+        inputs[0].type = INPUT_KEYBOARD;
+        inputs[0].ki.wVk = 'F';
+        inputs[1].type = INPUT_KEYBOARD;
+        inputs[1].ki.wVk = 'F';
+        inputs[1].ki.dwFlags = KEYEVENTF_KEYUP;
+
+        if (!SendInput(ARRAYSIZE(inputs), inputs, sizeof(INPUT)) && GetLastError() == ERROR_ACCESS_DENIED)
+        {
+            m_running = false;
+        }
+    }
 }

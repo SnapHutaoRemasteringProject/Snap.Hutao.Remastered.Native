@@ -1,58 +1,40 @@
-﻿#include "pch.h"
+#include "pch.h"
 #include "dllmain.h"
 #include "HutaoNativeExports.h"
-#include "WilCallbacksManager.h"
-#include "HotKeyCallbackManager.h"
+
 #include "HutaoNative.h"
-#include "HutaoString.h"
-#include "HutaoNativeRegistryNotification.h"
-#include "HutaoNativeLoggingCallback.h"
-#include "HutaoNativeMessageCallback.h"
-#include "IHutaoNativeRegistryNotification.h"
-#include "IHutaoNative.h"
-#include "IHutaoString.h"
+#include "HotKeyCallbackManager.h"
+#include "WilCallbacksManager.h"
 
-DLL_EXPORT HRESULT __stdcall HutaoCreateInstance(
-    IHutaoNative** ppInstance) {
-
-    AssertNonNullAndReturn(ppInstance);
-
-    hutao::com_ptr<IHutaoNative> instance = hutao::make_com_ptr<HutaoNative>();
-    *ppInstance = instance.detach();
-
+DLL_EXPORT HRESULT __stdcall HutaoCreateInstance(hutao::IHutaoNative** ppInstance)
+{
+    RETURN_HR_IF_NULL_MSG(E_POINTER, ppInstance, "The argument 'ppInstance' must not be null.");
+    *ppInstance = nullptr;
+    RETURN_IF_FAILED_MSG(Microsoft::WRL::Make<hutao::HutaoNative>().CopyTo(ppInstance), "Failed to make HutaoNative.");
     return S_OK;
 }
 
-DLL_EXPORT HRESULT __stdcall HutaoStringCreateInstance(
-    IHutaoString** ppInstance) {
-
-    AssertNonNullAndReturn(ppInstance);
-
-    hutao::com_ptr<IHutaoString> instance = hutao::make_com_ptr<HutaoString>();
-    *ppInstance = instance.detach();
-
+DLL_EXPORT HRESULT HutaoInitializeWilCallbacks(
+    hutao::HutaoNativeLoggingCallback loggingCallback,
+    hutao::HutaoNativeMessageCallback messageCallback)
+{
+    hutao::InitializeWilCallbacks(loggingCallback, messageCallback);
     return S_OK;
 }
 
-DLL_EXPORT HRESULT HutaoInitializeWilCallbacks(HutaoNativeLoggingCallback loggingCallback, HutaoNativeMessageCallback messageCallback)
+DLL_EXPORT BOOL HutaoHResultIsWin32(HRESULT hr, hutao::WIN32_ERROR error)
 {
-    g_wilCallbacksManager.Initialize(loggingCallback, messageCallback);
+    if (static_cast<LONG>(error) > 0)
+    {
+        error = static_cast<hutao::WIN32_ERROR>((static_cast<WORD>(error)) | 0x80070000);
+    }
+
+    return static_cast<HRESULT>(error) == hr ? TRUE : FALSE;
+}
+
+DLL_EXPORT HRESULT HutaoNativeHotKeyInitializeBeforeSwitchCallback(hutao::HutaoNativeHotKeyBeforeSwitchCallback callback)
+{
+    hutao::SetHotKeyBeforeSwitchCallback(callback);
     return S_OK;
 }
 
-DLL_EXPORT void HutaoTestWilCallbacks()
-{
-    LogForHR(S_OK);
-    LogMessage("This is a test message from HutaoTestWilCallbacks.");
-}
-
-DLL_EXPORT BOOL HutaoHResultIsWin32(HRESULT hr, WIN32_ERROR error)
-{
-    return hr == HRESULT_FROM_WIN32(error) ? TRUE : FALSE;
-}
-
-DLL_EXPORT HRESULT HutaoNativeHotKeyInitializeBeforeSwitchCallback(HutaoNativeHotKeyBeforeSwitchCallback callback)
-{
-    hotKeyCallbackManager.Initialize(callback);
-    return S_OK;
-}

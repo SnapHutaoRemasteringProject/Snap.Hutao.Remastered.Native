@@ -1,318 +1,173 @@
 ﻿#include "pch.h"
 #include "HutaoNativeProcess.h"
 
-HutaoNativeProcess::HutaoNativeProcess()
-    : m_started(false)
-    , m_exited(false)
-    , m_exitCode(STILL_ACTIVE)
+namespace hutao
 {
-    ZeroMemory(&m_processInfo, sizeof(m_processInfo));
-    ZeroMemory(&m_startInfo, sizeof(m_startInfo));
-}
-
-HutaoNativeProcess::HutaoNativeProcess(HutaoNativeProcessStartInfo info)
-    : m_started(false)
-    , m_exited(false)
-    , m_exitCode(STILL_ACTIVE)
-{
-    ZeroMemory(&m_processInfo, sizeof(m_processInfo));
-    m_startInfo = info;
-}
-
-HutaoNativeProcess::~HutaoNativeProcess()
-{
-    Cleanup();
-}
-
-void HutaoNativeProcess::SetStartInfo(const HutaoNativeProcessStartInfo& startInfo)
-{
-    m_startInfo = startInfo;
-}
-
-void HutaoNativeProcess::Cleanup()
-{
-    if (m_processInfo.hProcess != nullptr)
+    namespace
     {
-        CloseHandle(m_processInfo.hProcess);
-        m_processInfo.hProcess = nullptr;
-    }
-
-    if (m_processInfo.hThread != nullptr)
-    {
-        CloseHandle(m_processInfo.hThread);
-        m_processInfo.hThread = nullptr;
-    }
-
-    m_started = false;
-}
-
-BOOL HutaoNativeProcess::CreateProcessInternal()
-{
-    // 准备启动信息
-    STARTUPINFOW startupInfo = { 0 };
-    startupInfo.cb = sizeof(startupInfo);
-
-    // 准备命令行
-    HutaoString commandLine;
-    if (m_startInfo.CommandLine != nullptr)
-    {
-        commandLine = m_startInfo.CommandLine;
-    }
-    else if (m_startInfo.ApplicationName != nullptr)
-    {
-        commandLine = m_startInfo.ApplicationName;
-    }
-
-    // 准备当前目录
-    LPCWSTR currentDirectory = m_startInfo.CurrentDirectory;
-
-    // 创建进程
-    BOOL success = CreateProcessW(
-        m_startInfo.ApplicationName,           // 应用程序名称
-        commandLine.IsEmpty() ? nullptr : commandLine.Data(), // 命令行
-        nullptr,                               // 进程安全属性
-        nullptr,                               // 线程安全属性
-        m_startInfo.InheritHandles,            // 继承句柄
-        m_startInfo.CreationFlags,             // 创建标志
-        nullptr,                               // 环境变量
-        currentDirectory,                      // 当前目录
-        &startupInfo,                          // 启动信息
-        &m_processInfo                         // 进程信息
-    );
-
-    return success;
-}
-
-HRESULT __stdcall HutaoNativeProcess::Start()
-{
-    if (m_started)
-    {
-        return HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS);
-    }
-
-    AssertNonNullAndReturn(m_startInfo.ApplicationName);
-    AssertNonNullAndReturn(m_startInfo.CommandLine);
-
-    if (!CreateProcessInternal())
-    {
-        HRESULT hr = HRESULT_FROM_WIN32(GetLastError());
-        ThrowForHR(hr, "CreateProcessW failed in Start");
-        return hr;
-    }
-
-    m_started = true;
-    m_exited = false;
-    m_exitCode = STILL_ACTIVE;
-
-    return S_OK;
-}
-
-HRESULT __stdcall HutaoNativeProcess::ResumeMainThread()
-{
-    if (!m_started || m_processInfo.hThread == nullptr)
-    {
-        HRESULT hr = HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
-        return hr;
-    }
-
-    DWORD resumeResult = ResumeThread(m_processInfo.hThread);
-    if (resumeResult == (DWORD)-1)
-    {
-        HRESULT hr = HRESULT_FROM_WIN32(GetLastError());
-        ThrowForHR(hr, "ResumeThread failed in ResumeMainThread");
-        return hr;
-    }
-
-    return S_OK;
-}
-
-HRESULT __stdcall HutaoNativeProcess::WaitForExit()
-{
-    if (!m_started || m_processInfo.hProcess == nullptr)
-    {
-        HRESULT hr = HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
-        return hr;
-    }
-
-    DWORD waitResult = WaitForSingleObject(m_processInfo.hProcess, INFINITE);
-    if (waitResult != WAIT_OBJECT_0)
-    {
-        HRESULT hr = HRESULT_FROM_WIN32(GetLastError());
-        ThrowForHR(hr, "WaitForSingleObject failed in WaitForExit");
-        return hr;
-    }
-
-    if (!::GetExitCodeProcess(m_processInfo.hProcess, &m_exitCode))
-    {
-        HRESULT hr = HRESULT_FROM_WIN32(GetLastError());
-        ThrowForHR(hr, "GetExitCodeProcess failed in WaitForExit");
-        return hr;
-    }
-
-    m_exited = true;
-    return S_OK;
-}
-
-HRESULT __stdcall HutaoNativeProcess::Kill()
-{
-    if (!m_started || m_processInfo.hProcess == nullptr)
-    {
-        HRESULT hr = HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
-        return hr;
-    }
-
-    if (!TerminateProcess(m_processInfo.hProcess, 1))
-    {
-        HRESULT hr = HRESULT_FROM_WIN32(GetLastError());
-        ThrowForHR(hr, "TerminateProcess failed in Kill");
-        return hr;
-    }
-
-    WaitForSingleObject(m_processInfo.hProcess, 5000);
-
-    if (!::GetExitCodeProcess(m_processInfo.hProcess, &m_exitCode))
-    {
-        m_exitCode = 1;
-    }
-
-    m_exited = true;
-    return S_OK;
-}
-
-HRESULT __stdcall HutaoNativeProcess::GetId(uint* id)
-{
-    AssertNonNullAndReturn(id);
-
-    if (!m_started || m_processInfo.hProcess == nullptr)
-    {
-        *id = 0;
-        HRESULT hr = HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
-        return hr;
-    }
-
-    *id = m_processInfo.dwProcessId;
-    return S_OK;
-}
-
-HRESULT __stdcall HutaoNativeProcess::GetProcessHandle(long long* hProcess)
-{
-    AssertNonNullAndReturn(hProcess);
-
-    if (!m_started || m_processInfo.hProcess == nullptr)
-    {
-        *hProcess = 0L;
-        HRESULT hr = HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
-        return hr;
-    }
-
-    // 复制句柄
-    HANDLE hProcessCopy;
-    if (!DuplicateHandle(
-        GetCurrentProcess(),
-        m_processInfo.hProcess,
-        GetCurrentProcess(),
-        &hProcessCopy,
-        0,
-        FALSE,
-        DUPLICATE_SAME_ACCESS))
-    {
-        HRESULT hr = HRESULT_FROM_WIN32(GetLastError());
-        ThrowForHR(hr, "DuplicateHandle failed in GetProcessHandle");
-        return hr;
-    }
-
-    *hProcess = (long long)hProcessCopy;
-    return S_OK;
-}
-
-HRESULT __stdcall HutaoNativeProcess::GetMainWindowHandle(long long* hWnd)
-{
-    AssertNonNullAndReturn(hWnd);
-
-    if (!m_started || m_processInfo.hProcess == nullptr)
-    {
-        *hWnd = 0L;
-        HRESULT hr = HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
-        return hr;
-    }
-
-    // 查找进程的主窗口
-    // 这是一个简化的实现，实际实现可能需要更复杂的逻辑
-    DWORD processId = m_processInfo.dwProcessId;
-
-    // 枚举所有窗口，查找属于该进程的窗口
-    struct EnumWindowData
-    {
-        DWORD processId;
-        HWND hWnd;
-    } data = { processId, nullptr };
-
-    auto enumProc = [](HWND hWnd, LPARAM lParam) -> BOOL
-    {
-        EnumWindowData* data = reinterpret_cast<EnumWindowData*>(lParam);
-
-        DWORD windowProcessId;
-        GetWindowThreadProcessId(hWnd, &windowProcessId);
-
-        if (windowProcessId == data->processId)
+        struct EnumWindowData
         {
-            // 检查窗口是否可见且不是子窗口
-            if (IsWindowVisible(hWnd) && GetParent(hWnd) == nullptr)
-            {
-                data->hWnd = hWnd;
-                return FALSE; // 停止枚举
-            }
+            HWND hWnd;
+            DWORD processId;
+        };
+
+        HRESULT ProcessNotStarted()
+        {
+            return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
+        }
+    }
+
+    HutaoNativeProcess::HutaoNativeProcess(HutaoNativeProcessStartInfo info)
+    {
+        if (info.ApplicationName)
+        {
+            m_applicationName = info.ApplicationName;
         }
 
-        return TRUE; // 继续枚举
-    };
+        if (info.CommandLine)
+        {
+            m_commandLine = info.CommandLine;
+        }
 
-    EnumWindows(enumProc, reinterpret_cast<LPARAM>(&data));
+        if (info.CurrentDirectory)
+        {
+            m_currentDirectory = info.CurrentDirectory;
+        }
 
-    *hWnd = (long long)data.hWnd;
-    return S_OK;
-}
-
-HRESULT __stdcall HutaoNativeProcess::GetExitCodeProcess(BOOL* isRunning, uint* exitCode)
-{
-    AssertNonNullAndReturn(isRunning);
-    AssertNonNullAndReturn(exitCode);
-
-    if (!m_started || m_processInfo.hProcess == nullptr)
-    {
-        *isRunning = FALSE;
-        *exitCode = 0;
-        HRESULT hr = HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
-        return hr;
+        m_inheritHandles = info.InheritHandles;
+        m_creationFlags = static_cast<DWORD>(info.CreationFlags);
     }
 
-    if (m_exited)
+    HRESULT __stdcall HutaoNativeProcess::Start()
     {
-        *isRunning = FALSE;
-        *exitCode = m_exitCode;
+        RETURN_HR_IF_MSG(ProcessNotStarted(), m_process, "Process already started.");
+
+        STARTUPINFOW startupInfo{};
+        startupInfo.cb = sizeof(startupInfo);
+
+        std::wstring commandLine = m_commandLine;
+        PROCESS_INFORMATION processInformation{};
+
+        if (!CreateProcessW(
+            m_applicationName.c_str(),
+            commandLine.data(),
+            nullptr,
+            nullptr,
+            m_inheritHandles,
+            m_creationFlags,
+            nullptr,
+            m_currentDirectory.c_str(),
+            &startupInfo,
+            &processInformation))
+        {
+            RETURN_LAST_ERROR_MSG("Failed to create process.");
+        }
+
+        m_process.reset(processInformation.hProcess);
+        m_thread.reset(processInformation.hThread);
+        m_processId = processInformation.dwProcessId;
+        m_threadId = processInformation.dwThreadId;
+
         return S_OK;
     }
 
-    DWORD currentExitCode;
-    if (!::GetExitCodeProcess(m_processInfo.hProcess, &currentExitCode))
+    HRESULT __stdcall HutaoNativeProcess::ResumeMainThread()
     {
-        HRESULT hr = HRESULT_FROM_WIN32(GetLastError());
-        ThrowForHR(hr, "GetExitCodeProcess failed in GetExitCodeProcess");
-        return hr;
+        RETURN_HR_IF_MSG(ProcessNotStarted(), !m_thread, "Process not started.");
+        RETURN_HR_IF_MSG(ProcessNotStarted(), (m_creationFlags & CREATE_SUSPENDED) == 0,
+            "Process was not created as suspended.");
+
+        const DWORD suspendCount = ResumeThread(m_thread.get());
+        RETURN_LAST_ERROR_IF_MSG(suspendCount == static_cast<DWORD>(-1), "Failed to resume thread.");
+        RETURN_HR_IF_MSG(ProcessNotStarted(), suspendCount == 0, "Thread is not suspended.");
+
+        return S_OK;
     }
 
-    if (currentExitCode == STILL_ACTIVE)
+    HRESULT __stdcall HutaoNativeProcess::WaitForExit()
     {
-        *isRunning = TRUE;
-        *exitCode = 0;
-    }
-    else
-    {
-        m_exited = true;
-        m_exitCode = currentExitCode;
-        *isRunning = FALSE;
-        *exitCode = m_exitCode;
+        RETURN_HR_IF_MSG(ProcessNotStarted(), !m_process, "Process not started.");
+
+        const DWORD waitResult = WaitForSingleObject(m_process.get(), INFINITE);
+        switch (waitResult)
+        {
+        case WAIT_OBJECT_0:
+            return S_OK;
+        case WAIT_FAILED:
+            RETURN_LAST_ERROR_MSG("Process wait failed.");
+        case WAIT_ABANDONED:
+            RETURN_HR_MSG(HRESULT_FROM_WIN32(ERROR_ABANDONED_WAIT_0), "Process wait abandoned.");
+        case WAIT_TIMEOUT:
+            RETURN_HR_MSG(HRESULT_FROM_WIN32(ERROR_TIMEOUT), "Process wait timed out.");
+        default:
+            RETURN_HR_MSG(E_UNEXPECTED, "Unexpected process wait result.");
+        }
     }
 
-    return S_OK;
+    HRESULT __stdcall HutaoNativeProcess::Kill()
+    {
+        RETURN_HR_IF_MSG(ProcessNotStarted(), !m_process, "Process not started.");
+        RETURN_LAST_ERROR_IF_MSG(!TerminateProcess(m_process.get(), static_cast<UINT>(-1)), "Failed to terminate process.");
+        return S_OK;
+    }
+
+    HRESULT __stdcall HutaoNativeProcess::GetId(uint* id)
+    {
+        RETURN_HR_IF_NULL_MSG(E_POINTER, id, "The argument 'id' must not be null.");
+        RETURN_HR_IF_MSG(ProcessNotStarted(), !m_process, "Process not started.");
+
+        *id = m_processId;
+        return S_OK;
+    }
+
+    HRESULT __stdcall HutaoNativeProcess::GetProcessHandle(long long* hProcess)
+    {
+        RETURN_HR_IF_NULL_MSG(E_POINTER, hProcess, "The argument 'hProcess' must not be null.");
+        RETURN_HR_IF_MSG(ProcessNotStarted(), !m_process, "Process not started.");
+
+        *hProcess = reinterpret_cast<long long>(m_process.get());
+        return S_OK;
+    }
+
+    BOOL CALLBACK HutaoNativeProcess::EnumMainWindow(HWND hWnd, LPARAM lParam)
+    {
+        auto* data = reinterpret_cast<EnumWindowData*>(lParam);
+
+        DWORD processId = 0;
+        GetWindowThreadProcessId(hWnd, &processId);
+
+        if (processId != data->processId || GetWindow(hWnd, GW_OWNER) != nullptr || !IsWindowVisible(hWnd))
+        {
+            return TRUE;
+        }
+
+        data->hWnd = hWnd;
+        return FALSE;
+    }
+
+    HRESULT __stdcall HutaoNativeProcess::GetMainWindowHandle(long long* hWnd)
+    {
+        RETURN_HR_IF_NULL_MSG(E_POINTER, hWnd, "The argument 'hWnd' must not be null.");
+        RETURN_HR_IF_MSG(ProcessNotStarted(), !m_process, "Process not started.");
+
+        EnumWindowData data{ nullptr, m_processId };
+        EnumWindows(&HutaoNativeProcess::EnumMainWindow, reinterpret_cast<LPARAM>(&data));
+
+        *hWnd = reinterpret_cast<long long>(data.hWnd);
+        return S_OK;
+    }
+
+    HRESULT __stdcall HutaoNativeProcess::GetExitCodeProcess(BOOL* isRunning, uint* exitCode)
+    {
+        RETURN_HR_IF_NULL_MSG(E_POINTER, isRunning, "The argument 'isRunning' must not be null.");
+        RETURN_HR_IF_NULL_MSG(E_POINTER, exitCode, "The argument 'exitCode' must not be null.");
+        RETURN_HR_IF_MSG(ProcessNotStarted(), !m_process, "Process not started.");
+
+        DWORD code = 0;
+        RETURN_LAST_ERROR_IF_MSG(!::GetExitCodeProcess(m_process.get(), &code), "Failed to get exit code.");
+
+        *isRunning = code == STILL_ACTIVE ? TRUE : FALSE;
+        *exitCode = code;
+        return S_OK;
+    }
 }

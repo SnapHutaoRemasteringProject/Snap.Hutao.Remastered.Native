@@ -200,6 +200,15 @@ PublishScripts/
 **/[Pp]ackages/*
 # except build/, which is used as an MSBuild target.
 !**/[Pp]ackages/build/
+# WIL is vendored with the native project.
+!**/[Pp]ackages/Microsoft.Windows.ImplementationLibrary.1.0.250325.1
+!**/[Pp]ackages/Microsoft.Windows.ImplementationLibrary.1.0.250325.1/**
+# C++/WinRT and the Windows App SDK metadata used for the notification icon
+# promotion tracking are vendored as well.
+!**/[Pp]ackages/Microsoft.Windows.CppWinRT.2.0.250303.1
+!**/[Pp]ackages/Microsoft.Windows.CppWinRT.2.0.250303.1/**
+!**/[Pp]ackages/Microsoft.WindowsAppSDK.InteractiveExperiences.2.7.1-experimental
+!**/[Pp]ackages/Microsoft.WindowsAppSDK.InteractiveExperiences.2.7.1-experimental/**
 # Uncomment if necessary however generally it will be regenerated when needed
 #!**/[Pp]ackages/repositories.config
 # NuGet v3's project.json files produces more ignorable files

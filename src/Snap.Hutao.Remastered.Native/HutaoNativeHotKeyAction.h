@@ -1,55 +1,51 @@
 ﻿#pragma once
 
-#include "IHutaoNativeHotKeyAction.h"
-#include "Types.h"
-#include "CustomImplements.h"
-#include "HutaoNativeHotKeyActionCallback.h"
-#include <Windows.h>
-#include <thread>
-#include <atomic>
+#include "pch.h"
 
-class HutaoNativeHotKeyAction : public hutao::CustomImplements<
-    HutaoNativeHotKeyAction,
-    IHutaoNativeHotKeyAction>
+namespace hutao
 {
-public:
-    HutaoNativeHotKeyAction(HutaoNativeHotKeyActionKind kind, HutaoNativeHotKeyActionCallback callback, GCHandle userData);
-    ~HutaoNativeHotKeyAction();
+    class HutaoNativeHotKeyAction : public Microsoft::WRL::RuntimeClass<
+        Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
+        IAgileObject,
+        IHutaoNativeHotKeyAction>
+    {
+    public:
+        HutaoNativeHotKeyAction(
+            HutaoNativeHotKeyActionKind kind,
+            HutaoNativeHotKeyActionCallback callback,
+            GCHandle userData,
+            HRESULT* result);
+        ~HutaoNativeHotKeyAction() override;
 
-    // IHutaoNativeHotKeyAction methods
-    virtual HRESULT __stdcall Update(int modifiers, uint vk) override;
-    virtual HRESULT __stdcall GetIsEnabled(BOOL* isEnabled) override;
-    virtual HRESULT __stdcall SetIsEnabled(BOOL isEnabled) override;
+        HRESULT __stdcall Update(int modifiers, uint vk) override;
+        HRESULT __stdcall GetIsEnabled(BOOL* isEnabled) override;
+        HRESULT __stdcall SetIsEnabled(BOOL isEnabled) override;
 
-private:
-    HutaoNativeHotKeyActionKind m_kind;
-    HutaoNativeHotKeyActionCallback m_callback;
-    GCHandle m_userData;
-    int m_modifiers;
-    uint m_vk;
-    bool m_enabled;
-    int motKeyId;
-    HWND m_hWnd;
-    std::atomic<bool> m_isRunning;
-    std::thread m_actionThread;
-    static UINT s_nextHotKeyId;
+    private:
+        static ATOM EnsureWindowClass();
+        static LRESULT CALLBACK WindowProcedure(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam);
 
-    // running state toggled by WM_HOTKEY
-    std::atomic<bool> m_active;
+        [[nodiscard]] bool HasHotKey() const;
+        [[nodiscard]] bool EnsureRegistered();
+        void UnregisterIfRegistered();
 
-    // Window helpers
-    static ATOM RegisterWindowClass();
-    HWND CreateMessageWindow();
-    static LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam);
-    
-    void UnregisterHotKey();
-    void RegisterHotKey();
-    
-    // 动作执行函数
-    void ExecuteAction();
-    void StopAction();
-    
-    // 输入模拟函数
-    void SimulateMouseClick();
-    void SimulateKeyPress();
-};
+        void StartAction();
+        void StopAction();
+        void SimulateMouseClick();
+        void SimulateKeyPress();
+
+        const HutaoNativeHotKeyActionKind m_kind;
+        const HutaoNativeHotKeyActionCallback m_callback;
+        const GCHandle m_userData;
+        const ATOM m_hotKeyId;
+
+        std::atomic<bool> m_running{ false };
+        std::atomic<bool> m_enabled{ false };
+        std::atomic<bool> m_registered{ false };
+        std::mutex m_threadLock;
+        std::thread m_thread;
+        UINT m_modifiers{ 0 };
+        UINT m_virtualKey{ 0 };
+        HWND m_hWnd{ nullptr };
+    };
+}

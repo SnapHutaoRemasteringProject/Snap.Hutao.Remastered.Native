@@ -1,23 +1,25 @@
 ﻿#pragma once
 
-#include "IHutaoNativeWindowNonRude.h"
-#include "CustomImplements.h"
-#include <Windows.h>
+#include "pch.h"
 
-class HutaoNativeWindowNonRude :
-    public hutao::CustomImplements<
-    HutaoNativeWindowNonRude,
-    IHutaoNativeWindowNonRude>
+namespace hutao
 {
-public:
-    HutaoNativeWindowNonRude(HWND hWnd);
-    ~HutaoNativeWindowNonRude();
+    class HutaoNativeWindowNonRude : public Microsoft::WRL::RuntimeClass<
+        Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
+        IAgileObject,
+        IHutaoNativeWindowNonRude>
+    {
+    public:
+        explicit HutaoNativeWindowNonRude(HWND hWnd)
+            : m_hWnd(hWnd)
+        {
+        }
 
-    virtual HRESULT __stdcall Attach() override;
-    virtual HRESULT __stdcall Detach() override;
+        HRESULT __stdcall Attach() override;
+        HRESULT __stdcall Detach() override;
 
-private:
-    HWND m_hWnd;
-    bool m_attached;
-    LONG_PTR m_originalStyle;
-};
+    private:
+        const HWND m_hWnd;
+        std::atomic<bool> m_attached{ false };
+    };
+}

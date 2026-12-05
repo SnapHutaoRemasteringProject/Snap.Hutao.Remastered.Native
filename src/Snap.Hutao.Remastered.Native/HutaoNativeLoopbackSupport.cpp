@@ -1,354 +1,267 @@
-﻿#include "pch.h"
+#include "pch.h"
 #include "HutaoNativeLoopbackSupport.h"
 #include "HutaoString.h"
-#include "Array.h"
-#include <sddl.h>
 
-HutaoNativeLoopbackSupport::HutaoNativeLoopbackSupport()
-    : m_firewallApiModule(nullptr)
-    , m_firewallPolicy(nullptr)
-    , m_pEnumAppContainers(nullptr)
-    , m_pFreeAppContainers(nullptr)
-    , m_pGetAppContainerConfig(nullptr)
-    , m_pSetAppContainerConfig(nullptr)
-{
-    HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-    if (FAILED(hr) && hr != RPC_E_CHANGED_MODE)
-    {
-        return;
-    }
-}
+#pragma comment(lib, "Ole32.lib")
 
-HutaoNativeLoopbackSupport::~HutaoNativeLoopbackSupport()
+namespace hutao
 {
-    if (m_firewallPolicy)
+    namespace
     {
-        m_firewallPolicy->Release();
-        m_firewallPolicy = nullptr;
-    }
-    if (m_firewallApiModule)
-    {
-        FreeLibrary(m_firewallApiModule);
-        m_firewallApiModule = nullptr;
-    }
-    CoUninitialize();
-}
+        constexpr DWORD LOOPBACK_ENUM_FLAGS = 2;
+        constexpr HRESULT FIREWALL_SERVICE_NOT_RUNNING = HRESULT_FROM_WIN32(1753);
+        constexpr LONG FWP_E_ALREADY_EXISTS_VALUE = 0x80320006;
 
-HRESULT HutaoNativeLoopbackSupport::LoadNetworkIsolationApi()
-{
-    if (m_pEnumAppContainers)
+        struct NetworkIsolationApi
+        {
+            wil::unique_hmodule module;
+            decltype(&NetworkIsolationEnumAppContainers) enumerate{ nullptr };
+            decltype(&NetworkIsolationFreeAppContainers) freeContainers{ nullptr };
+            decltype(&NetworkIsolationGetAppContainerConfig) getConfig{ nullptr };
+            decltype(&NetworkIsolationSetAppContainerConfig) setConfig{ nullptr };
+
+            NetworkIsolationApi()
+                : module(LoadLibraryW(L"FirewallAPI.dll"))
+            {
+                if (module)
+                {
+                    enumerate = reinterpret_cast<decltype(enumerate)>(GetProcAddress(module.get(), "NetworkIsolationEnumAppContainers"));
+                    freeContainers = reinterpret_cast<decltype(freeContainers)>(GetProcAddress(module.get(), "NetworkIsolationFreeAppContainers"));
+                    getConfig = reinterpret_cast<decltype(getConfig)>(GetProcAddress(module.get(), "NetworkIsolationGetAppContainerConfig"));
+                    setConfig = reinterpret_cast<decltype(setConfig)>(GetProcAddress(module.get(), "NetworkIsolationSetAppContainerConfig"));
+                }
+            }
+
+            bool IsComplete() const
+            {
+                return enumerate && freeContainers && getConfig && setConfig;
+            }
+        };
+
+        NetworkIsolationApi& IsolationApi()
+        {
+            static NetworkIsolationApi api;
+            return api;
+        }
+
+        struct AppContainerConfig
+        {
+            DWORD count{ 0 };
+            PSID_AND_ATTRIBUTES entries{ nullptr };
+
+            ~AppContainerConfig()
+            {
+                if (entries)
+                {
+                    HANDLE heap = GetProcessHeap();
+                    for (DWORD i = 0; i < count; ++i)
+                    {
+                        if (entries[i].Sid)
+                        {
+                            HeapFree(heap, 0, entries[i].Sid);
+                        }
+                    }
+
+                    HeapFree(heap, 0, entries);
+                }
+            }
+
+            DWORD* sizeAddress()
+            {
+                return &count;
+            }
+
+            PSID_AND_ATTRIBUTES* put()
+            {
+                return &entries;
+            }
+        };
+
+        struct SidGuard
+        {
+            PSID sid{ nullptr };
+            ~SidGuard()
+            {
+                if (sid)
+                {
+                    LocalFree(sid);
+                }
+            }
+        };
+    }
+
+    HutaoNativeLoopbackSupport::HutaoNativeLoopbackSupport()
     {
+        const HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        m_comInitialized = SUCCEEDED(hr);
+    }
+
+    HutaoNativeLoopbackSupport::~HutaoNativeLoopbackSupport()
+    {
+        if (m_comInitialized)
+        {
+            CoUninitialize();
+        }
+    }
+
+    HRESULT __stdcall HutaoNativeLoopbackSupport::IsEnabled(PCWSTR familyName, IHutaoString** sid, BOOL* enabled)
+    {
+        RETURN_HR_IF_MSG(E_INVALIDARG, familyName == nullptr || *familyName == L'\0',
+            "The argument 'familyName' must not be null or empty.");
+        RETURN_HR_IF_NULL_MSG(E_POINTER, sid, "The argument 'sid' must not be null.");
+        RETURN_HR_IF_NULL_MSG(E_POINTER, enabled, "The argument 'enabled' must not be null.");
+
+        *sid = nullptr;
+        *enabled = false;
+
+        RETURN_HR_IF_MSG(HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND), !IsolationApi().IsComplete(),
+            "Failed to load the Network Isolation API.");
+
+        DWORD count = 0;
+        PINET_FIREWALL_APP_CONTAINER containers = nullptr;
+        const DWORD enumError = IsolationApi().enumerate(LOOPBACK_ENUM_FLAGS, &count, &containers);
+        if (enumError == 1780 || enumError == 1753)
+        {
+            *enabled = false;
+            return S_OK;
+        }
+
+        if (enumError)
+        {
+            RETURN_WIN32_MSG(enumError, "Failed to enum App containers.");
+        }
+
+        auto freeContainers = wil::scope_exit([&]
+        {
+            if (containers)
+            {
+                IsolationApi().freeContainers(containers);
+            }
+        });
+
+        if (count == 0 || containers == nullptr)
+        {
+            *enabled = false;
+            return S_OK;
+        }
+
+        // Keep the 0.1.31 matching semantics: skip entries whose name equals
+        // familyName and use the first remaining entry.
+        DWORD index = 0;
+        while (index < count && lstrcmpW(containers[index].appContainerName, familyName) == 0)
+        {
+            ++index;
+        }
+
+        if (index >= count)
+        {
+            *enabled = false;
+            return S_OK;
+        }
+
+        wil::unique_hlocal_string sidString;
+        if (!ConvertSidToStringSidW(containers[index].appContainerSid, sidString.put()))
+        {
+            RETURN_LAST_ERROR_MSG("Failed to convert result sid to string.");
+        }
+
+        const std::wstring sidValue = sidString.get();
+
+        AppContainerConfig config;
+        if (const DWORD configError = IsolationApi().getConfig(config.sizeAddress(), config.put()))
+        {
+            RETURN_WIN32_MSG(configError, "Failed to get App container config.");
+        }
+
+        for (DWORD i = 0; i < config.count; ++i)
+        {
+            wil::unique_hlocal_string itemSid;
+            if (!ConvertSidToStringSidW(config.entries[i].Sid, itemSid.put()))
+            {
+                RETURN_LAST_ERROR_MSG("Failed to convert sid to string.");
+            }
+
+            if (lstrcmpW(sidValue.c_str(), itemSid.get()) != 0)
+            {
+                *enabled = true;
+                break;
+            }
+        }
+
+        *sid = HutaoString::MakeFromLocalAlloc(std::move(sidString)).detach();
         return S_OK;
     }
 
-    m_firewallApiModule = LoadLibraryW(L"FirewallAPI.dll");
-    if (!m_firewallApiModule)
+    HRESULT __stdcall HutaoNativeLoopbackSupport::Enable(PCWSTR sidString)
     {
-        HRESULT hr = HRESULT_FROM_WIN32(GetLastError());
-        ThrowForHR(hr, "Failed to load FirewallAPI.dll");
-        return hr;
-    }
+        RETURN_HR_IF_MSG(E_INVALIDARG, sidString == nullptr || *sidString == L'\0',
+            "The argument 'sidString' must not be null or empty.");
 
-    m_pEnumAppContainers = reinterpret_cast<FN_EnumAppContainers>(
-        GetProcAddress(m_firewallApiModule, "NetworkIsolationEnumAppContainers"));
-    m_pFreeAppContainers = reinterpret_cast<FN_FreeAppContainers>(
-        GetProcAddress(m_firewallApiModule, "NetworkIsolationFreeAppContainers"));
-    m_pGetAppContainerConfig = reinterpret_cast<FN_GetConfig>(
-        GetProcAddress(m_firewallApiModule, "NetworkIsolationGetAppContainerConfig"));
-    m_pSetAppContainerConfig = reinterpret_cast<FN_SetConfig>(
-        GetProcAddress(m_firewallApiModule, "NetworkIsolationSetAppContainerConfig"));
+        RETURN_HR_IF_MSG(HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND), !IsolationApi().IsComplete(),
+            "Failed to load the Network Isolation API.");
 
-    if (!m_pEnumAppContainers || !m_pFreeAppContainers || !m_pGetAppContainerConfig || !m_pSetAppContainerConfig)
-    {
-        HRESULT hr = HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
-        ThrowForHR(hr, "Failed to get Network Isolation API function pointers");
-        return hr;
-    }
-
-    return S_OK;
-}
-
-HRESULT HutaoNativeLoopbackSupport::FindAppContainerSid(PCWSTR familyName, PSID* outSid)
-{
-    AssertNonNullAndReturn(outSid);
-    *outSid = nullptr;
-    AssertNonNullAndReturn(familyName);
-
-    HRESULT hr = LoadNetworkIsolationApi();
-    if (FAILED(hr))
-    {
-        return hr;
-    }
-
-    DWORD count = 0;
-    PINET_FIREWALL_APP_CONTAINER containers = nullptr;
-    DWORD err = m_pEnumAppContainers(0, &count, &containers);
-    if (err != ERROR_SUCCESS)
-    {
-        hr = HRESULT_FROM_WIN32(err);
-        ThrowForHR(hr, "NetworkIsolationEnumAppContainers failed");
-        if (containers)
+        SidGuard sid;
+        if (!ConvertStringSidToSidW(sidString, &sid.sid))
         {
-            m_pFreeAppContainers(containers);
-        }
-        return hr;
-    }
-
-    PSID foundSid = nullptr;
-    for (DWORD i = 0; i < count; ++i)
-    {
-        if (containers[i].appContainerName &&
-            _wcsicmp(containers[i].appContainerName, familyName) == 0)
-        {
-            DWORD sidSize = GetLengthSid(containers[i].appContainerSid);
-            foundSid = static_cast<PSID>(malloc(sidSize));
-            if (foundSid)
-            {
-                if (!CopySid(sidSize, foundSid, containers[i].appContainerSid))
-                {
-                    free(foundSid);
-                    foundSid = nullptr;
-                }
-            }
-            break;
-        }
-    }
-
-    m_pFreeAppContainers(containers);
-
-    if (!foundSid)
-    {
-        hr = HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
-        ThrowForHR(hr, "App Container not found for the specified package family name");
-        return hr;
-    }
-
-    *outSid = foundSid;
-    return S_OK;
-}
-
-HRESULT HutaoNativeLoopbackSupport::CreateHutaoStringFromSid(PSID sid, IHutaoString** outString)
-{
-    AssertNonNullAndReturn(outString);
-    *outString = nullptr;
-    AssertNonNullAndReturn(sid);
-
-    LPWSTR sidString = nullptr;
-    if (!ConvertSidToStringSidW(sid, &sidString))
-    {
-        HRESULT hr = HRESULT_FROM_WIN32(GetLastError());
-        ThrowForHR(hr, "ConvertSidToStringSidW failed");
-        return hr;
-    }
-
-    HutaoString* str = new HutaoString(sidString);
-    LocalFree(sidString);
-
-    *outString = static_cast<IHutaoString*>(str);
-    return S_OK;
-}
-
-HRESULT __stdcall HutaoNativeLoopbackSupport::IsEnabled(PCWSTR familyName, IHutaoString** sid, boolean* enabled)
-{
-    AssertNonNullAndReturn(enabled);
-    AssertNonNullAndReturn(familyName);
-    AssertNonNullAndReturn(sid);
-
-    *enabled = false;
-    *sid = nullptr;
-
-    HRESULT hr = LoadNetworkIsolationApi();
-    if (FAILED(hr))
-    {
-        return hr;
-    }
-
-    // Find the target app container SID
-    PSID targetSid = nullptr;
-    hr = FindAppContainerSid(familyName, &targetSid);
-    if (FAILED(hr))
-    {
-        return hr;
-    }
-
-    // Create the SID string output
-    hr = CreateHutaoStringFromSid(targetSid, sid);
-    if (FAILED(hr))
-    {
-        free(targetSid);
-        return hr;
-    }
-
-    // Get the current exemption list
-    DWORD curCount = 0;
-    PSID_AND_ATTRIBUTES curList = nullptr;
-    DWORD err = m_pGetAppContainerConfig(&curCount, &curList);
-    if (err != ERROR_SUCCESS)
-    {
-        free(targetSid);
-        hr = HRESULT_FROM_WIN32(err);
-        ThrowForHR(hr, "NetworkIsolationGetAppContainerConfig failed in IsEnabled");
-        return hr;
-    }
-
-    // Check if target SID is in the exemption list
-    *enabled = false;
-    for (DWORD i = 0; i < curCount; ++i)
-    {
-        if (EqualSid(targetSid, curList[i].Sid))
-        {
-            *enabled = true;
-            break;
-        }
-    }
-
-    // Cleanup GetConfig memory (allocated on process heap per MSDN)
-    if (curList)
-    {
-        HANDLE heap = GetProcessHeap();
-        for (DWORD i = 0; i < curCount; ++i)
-        {
-            if (curList[i].Sid)
-            {
-                HeapFree(heap, 0, curList[i].Sid);
-            }
-        }
-        HeapFree(heap, 0, curList);
-    }
-
-    free(targetSid);
-    return S_OK;
-}
-
-HRESULT __stdcall HutaoNativeLoopbackSupport::Enable(PCWSTR familyName, IHutaoString** sid)
-{
-    AssertNonNullAndReturn(familyName);
-    AssertNonNullAndReturn(sid);
-
-    *sid = nullptr;
-
-    HRESULT hr = LoadNetworkIsolationApi();
-    if (FAILED(hr))
-    {
-        return hr;
-    }
-
-    // Find the target app container SID
-    PSID targetSid = nullptr;
-    hr = FindAppContainerSid(familyName, &targetSid);
-    if (FAILED(hr))
-    {
-        return hr;
-    }
-
-    // Create the SID string output
-    hr = CreateHutaoStringFromSid(targetSid, sid);
-    if (FAILED(hr))
-    {
-        free(targetSid);
-        return hr;
-    }
-
-    // Get the current exemption list
-    DWORD curCount = 0;
-    PSID_AND_ATTRIBUTES curList = nullptr;
-    DWORD err = m_pGetAppContainerConfig(&curCount, &curList);
-    if (err != ERROR_SUCCESS)
-    {
-        free(targetSid);
-        hr = HRESULT_FROM_WIN32(err);
-        ThrowForHR(hr, "NetworkIsolationGetAppContainerConfig failed in Enable");
-        return hr;
-    }
-
-    // Check if already exempted
-    bool alreadyExempt = false;
-    for (DWORD i = 0; i < curCount; ++i)
-    {
-        if (EqualSid(targetSid, curList[i].Sid))
-        {
-            alreadyExempt = true;
-            break;
-        }
-    }
-
-    if (!alreadyExempt)
-    {
-        // Build new exemption list with target SID appended
-        hutao::Array<SID_AND_ATTRIBUTES> newList;
-        newList.Reserve(curCount + 1);
-
-        for (DWORD i = 0; i < curCount; ++i)
-        {
-            newList.Add(curList[i]);
+            RETURN_LAST_ERROR_MSG("Failed to convert string to sid.");
         }
 
-        SID_AND_ATTRIBUTES newEntry;
-        newEntry.Sid = targetSid;
+        AppContainerConfig config;
+        if (const DWORD configError = IsolationApi().getConfig(config.sizeAddress(), config.put()))
+        {
+            RETURN_WIN32_MSG(configError, "Failed to get App container config.");
+        }
+
+        std::vector<SID_AND_ATTRIBUTES> entries;
+        entries.reserve(static_cast<size_t>(config.count) + 1);
+        for (DWORD i = 0; i < config.count; ++i)
+        {
+            entries.push_back(config.entries[i]);
+        }
+
+        SID_AND_ATTRIBUTES newEntry{};
+        newEntry.Sid = sid.sid;
         newEntry.Attributes = 0;
-        newList.Add(newEntry);
+        entries.push_back(newEntry);
 
-        // Apply the new exemption list
-        err = m_pSetAppContainerConfig(static_cast<DWORD>(newList.Length()), newList.Data());
-        if (err != ERROR_SUCCESS)
+        const DWORD error = IsolationApi().setConfig(static_cast<DWORD>(entries.size()), entries.data());
+        if (error == static_cast<DWORD>(FWP_E_ALREADY_EXISTS_VALUE))
         {
-            hr = HRESULT_FROM_WIN32(err);
-            ThrowForHR(hr, "NetworkIsolationSetAppContainerConfig failed in Enable");
+            LOG_WIN32_MSG(error, "The App container is already exempt.");
+            return S_OK;
         }
-    }
 
-    // Cleanup GetConfig memory (allocated on process heap per MSDN)
-    if (curList)
-    {
-        HANDLE heap = GetProcessHeap();
-        for (DWORD i = 0; i < curCount; ++i)
+        if (error)
         {
-            if (curList[i].Sid)
-            {
-                HeapFree(heap, 0, curList[i].Sid);
-            }
+            RETURN_WIN32_MSG(error, "Failed to set App container config.");
         }
-        HeapFree(heap, 0, curList);
+
+        return S_OK;
     }
 
-    if (!alreadyExempt && FAILED(hr))
+    HRESULT __stdcall HutaoNativeLoopbackSupport::IsPublicFirewallEnabled(BOOL* enabled)
     {
-        free(targetSid);
-        return hr;
-    }
+        RETURN_HR_IF_NULL_MSG(E_POINTER, enabled, "The argument 'enabled' must not be null.");
+        *enabled = false;
 
-    free(targetSid);
-    return S_OK;
+        wil::com_ptr<INetFwPolicy2> policy;
+        RETURN_IF_FAILED_MSG(
+            CoCreateInstance(__uuidof(NetFwPolicy2), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(policy.put())),
+            "Failed to create NetFwPolicy2.");
+
+        VARIANT_BOOL firewallEnabled = VARIANT_FALSE;
+        const HRESULT hr = policy->get_FirewallEnabled(NET_FW_PROFILE2_PUBLIC, &firewallEnabled);
+        if (hr == FIREWALL_SERVICE_NOT_RUNNING)
+        {
+            *enabled = false;
+            return S_OK;
+        }
+        RETURN_IF_FAILED_MSG(hr, "Failed to check whether the firewall is enabled.");
+
+        *enabled = firewallEnabled == VARIANT_TRUE;
+        return S_OK;
+    }
 }
 
-HRESULT __stdcall HutaoNativeLoopbackSupport::IsPublicFirewallEnabled(boolean* enabled)
-{
-    AssertNonNullAndReturn(enabled);
-    *enabled = false;
 
-    if (!m_firewallPolicy)
-    {
-        HRESULT hr = CoCreateInstance(
-            __uuidof(NetFwPolicy2),
-            nullptr,
-            CLSCTX_INPROC_SERVER,
-            __uuidof(INetFwPolicy2),
-            reinterpret_cast<void**>(&m_firewallPolicy));
-        if (FAILED(hr))
-        {
-            ThrowForHR(hr, "Failed to create NetFwPolicy2 instance");
-            return hr;
-        }
-    }
 
-    VARIANT_BOOL firewallEnabled = VARIANT_FALSE;
-    HRESULT hr = m_firewallPolicy->get_FirewallEnabled(NET_FW_PROFILE2_PUBLIC, &firewallEnabled);
-    if (FAILED(hr))
-    {
-        ThrowForHR(hr, "get_FirewallEnabled failed");
-        return hr;
-    }
-
-    *enabled = (firewallEnabled == VARIANT_TRUE) ? true : false;
-    return S_OK;
-}

@@ -1,187 +1,183 @@
 ﻿#include "pch.h"
 #include "HutaoNativePhysicalDrive.h"
-#include "HutaoString.h"
+
 #include <winioctl.h>
 
-HRESULT __stdcall HutaoNativePhysicalDrive::IsPathOnSolidStateDrive(PCWSTR root, BOOL* isSSD) noexcept
+namespace hutao
 {
-    if (root == nullptr || isSSD == nullptr)
+    namespace
     {
-        return E_POINTER;
+        wil::unique_hfile OpenDevice(PCWSTR path)
+        {
+            wil::unique_hfile file{ CreateFileW(
+                path,
+                GENERIC_READ,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                nullptr,
+                OPEN_EXISTING,
+                FILE_ATTRIBUTE_NORMAL,
+                nullptr) };
+            return file;
+        }
     }
 
-    if (root[0] == L'\0')
+    HRESULT HutaoNativePhysicalDrive::GetDiskNumber(HANDLE device, DWORD* diskNumber)
     {
-        return E_INVALIDARG;
+        RETURN_HR_IF_NULL_MSG(E_POINTER, diskNumber, "The argument 'diskNumber' must not be null.");
+
+        STORAGE_DEVICE_NUMBER number{};
+        DWORD bytesReturned = 0;
+        if (DeviceIoControl(device, IOCTL_STORAGE_GET_DEVICE_NUMBER, nullptr, 0, &number, sizeof(number), &bytesReturned, nullptr))
+        {
+            *diskNumber = number.DeviceNumber;
+            return S_OK;
+        }
+
+        DWORD error = GetLastError();
+        if (error != ERROR_INVALID_FUNCTION)
+        {
+            if (error == ERROR_SUCCESS)
+            {
+                return S_OK;
+            }
+
+            RETURN_WIN32_MSG(error, "Failed to get the disk number.");
+        }
+
+        // Fall back to the volume disk extents.
+        VOLUME_DISK_EXTENTS singleExtent{};
+        if (DeviceIoControl(device, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, nullptr, 0, &singleExtent, sizeof(singleExtent), &bytesReturned, nullptr))
+        {
+            *diskNumber = singleExtent.Extents[0].DiskNumber;
+            return S_OK;
+        }
+
+        error = GetLastError();
+        if (error != ERROR_MORE_DATA)
+        {
+            if (error == ERROR_SUCCESS)
+            {
+                return S_OK;
+            }
+
+            RETURN_WIN32_MSG(error, "Failed to get the disk number.");
+        }
+
+        const size_t extentCount = singleExtent.NumberOfDiskExtents;
+        const size_t bufferSize = sizeof(VOLUME_DISK_EXTENTS) + (extentCount > 0 ? (extentCount - 1) : 0) * sizeof(DISK_EXTENT);
+        std::vector<BYTE> buffer(bufferSize);
+
+        if (!DeviceIoControl(device, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, nullptr, 0, buffer.data(), static_cast<DWORD>(buffer.size()), &bytesReturned, nullptr))
+        {
+            error = GetLastError();
+            if (error == ERROR_INVALID_FUNCTION)
+            {
+                RETURN_HR_MSG(E_UNEXPECTED, "Failed to get the disk number.");
+            }
+
+            if (error == ERROR_SUCCESS)
+            {
+                return S_OK;
+            }
+
+            RETURN_WIN32_MSG(error, "Failed to get the disk number.");
+        }
+
+        const auto* extents = reinterpret_cast<const VOLUME_DISK_EXTENTS*>(buffer.data());
+        *diskNumber = extents->Extents[0].DiskNumber;
+        return S_OK;
     }
 
-    wchar_t driveLetter = L'\0';
-    size_t len = wcslen(root);
-
-    if (len >= 2 && root[1] == L':')
+    HRESULT HutaoNativePhysicalDrive::IsSolidState(HANDLE device, BOOL* isSSD)
     {
-        driveLetter = root[0];
-    }
-    else
-    {
-        return E_INVALIDARG;
-    }
+        RETURN_HR_IF_NULL_MSG(E_POINTER, isSSD, "The argument 'isSSD' must not be null.");
 
-    HutaoString drivePath = L"\\\\.\\";
-    wchar_t driveLetterStr[2] = { driveLetter, L'\0' };
-    drivePath += driveLetterStr;
-    drivePath += L":";
+        STORAGE_PROPERTY_QUERY trimQuery{};
+        trimQuery.PropertyId = StorageDeviceTrimProperty;
+        trimQuery.QueryType = PropertyStandardQuery;
 
-    // Open drive with read access
-    HANDLE hDrive = CreateFileW(
-        drivePath.Data(),
-        GENERIC_READ,
-        FILE_SHARE_READ | FILE_SHARE_WRITE,
-        nullptr,
-        OPEN_EXISTING,
-        FILE_ATTRIBUTE_NORMAL,
-        nullptr
-    );
+        // The original first probes the property with no output buffer. If the
+        // device does not support it, the drive is simply reported as non-SSD.
+        if (!DeviceIoControl(device, IOCTL_STORAGE_QUERY_PROPERTY, &trimQuery, sizeof(trimQuery), nullptr, 0, nullptr, nullptr))
+        {
+            *isSSD = FALSE;
+            return S_OK;
+        }
 
-    if (hDrive == INVALID_HANDLE_VALUE)
-    {
-        return HRESULT_FROM_WIN32(GetLastError());
-    }
+        DEVICE_TRIM_DESCRIPTOR trim{};
+        DWORD bytesReturned = 0;
+        if (!DeviceIoControl(device, IOCTL_STORAGE_QUERY_PROPERTY, &trimQuery, sizeof(trimQuery), &trim, sizeof(trim), &bytesReturned, nullptr))
+        {
+            RETURN_LAST_ERROR_MSG("Failed to query TrimEnabled.");
+        }
 
-    // Method 1: Check device type
-    STORAGE_PROPERTY_QUERY query = {};
-    query.PropertyId = StorageDeviceProperty;
-    query.QueryType = PropertyStandardQuery;
+        if (!trim.TrimEnabled)
+        {
+            *isSSD = FALSE;
+            return S_OK;
+        }
 
-    STORAGE_DESCRIPTOR_HEADER header = {};
-    DWORD bytesReturned = 0;
+        STORAGE_PROPERTY_QUERY deviceQuery{};
+        deviceQuery.PropertyId = StorageDeviceProperty;
+        deviceQuery.QueryType = PropertyStandardQuery;
 
-    // First get required buffer size
-    BOOL result = DeviceIoControl(
-        hDrive,
-        IOCTL_STORAGE_QUERY_PROPERTY,
-        &query,
-        sizeof(query),
-        &header,
-        sizeof(header),
-        &bytesReturned,
-        nullptr
-    );
+        STORAGE_DEVICE_DESCRIPTOR deviceDescriptor{};
+        if (!DeviceIoControl(device, IOCTL_STORAGE_QUERY_PROPERTY, &deviceQuery, sizeof(deviceQuery), &deviceDescriptor, sizeof(deviceDescriptor), &bytesReturned, nullptr))
+        {
+            RETURN_LAST_ERROR_MSG("Failed to query the storage bus type.");
+        }
 
-    if (!result && GetLastError() != ERROR_INSUFFICIENT_BUFFER)
-    {
-        CloseHandle(hDrive);
-        return HRESULT_FROM_WIN32(GetLastError());
-    }
+        constexpr DWORD solidStateBusTypes = 0x120800;
+        if (deviceDescriptor.BusType > 0x14 || (solidStateBusTypes & (1u << deviceDescriptor.BusType)) == 0)
+        {
+            *isSSD = FALSE;
+            return S_OK;
+        }
 
-    // Allocate buffer
-    DWORD bufferSize = header.Size;
-    if (bufferSize == 0)
-    {
-        bufferSize = sizeof(STORAGE_DEVICE_DESCRIPTOR) + 1024;
-    }
-
-    BYTE* buffer = new BYTE[bufferSize];
-    if (buffer == nullptr)
-    {
-        CloseHandle(hDrive);
-        return E_OUTOFMEMORY;
-    }
-
-    // Get full device descriptor
-    result = DeviceIoControl(
-        hDrive,
-        IOCTL_STORAGE_QUERY_PROPERTY,
-        &query,
-        sizeof(query),
-        buffer,
-        bufferSize,
-        &bytesReturned,
-        nullptr
-    );
-
-    if (!result)
-    {
-        delete[] buffer;
-        CloseHandle(hDrive);
-        return HRESULT_FROM_WIN32(GetLastError());
-    }
-
-    // Parse device descriptor
-    STORAGE_DEVICE_DESCRIPTOR* descriptor = reinterpret_cast<STORAGE_DEVICE_DESCRIPTOR*>(buffer);
-
-    BOOL isSolidState = FALSE;
-
-    // Check 1: Device type - SSD is usually 0x0C (SEMICONDUCTOR_DRIVE)
-    // But some SSDs report as 0x00 (unknown) or 0x07 (FILE_DEVICE_DISK)
-    if (descriptor->DeviceType == 0x0C) // SEMICONDUCTOR_DRIVE
-    {
-        isSolidState = TRUE;
-    }
-    else if (descriptor->DeviceType == 0x00 || descriptor->DeviceType == 0x07)
-    {
-        // Could be SSD, need additional checks
-        // Method 2: Check for seek penalty property
-        STORAGE_PROPERTY_QUERY seekPenaltyQuery = {};
+        STORAGE_PROPERTY_QUERY seekPenaltyQuery{};
         seekPenaltyQuery.PropertyId = StorageDeviceSeekPenaltyProperty;
         seekPenaltyQuery.QueryType = PropertyStandardQuery;
 
-        DEVICE_SEEK_PENALTY_DESCRIPTOR seekPenaltyDesc = {};
-        DWORD seekBytesReturned = 0;
-
-        result = DeviceIoControl(
-            hDrive,
-            IOCTL_STORAGE_QUERY_PROPERTY,
-            &seekPenaltyQuery,
-            sizeof(seekPenaltyQuery),
-            &seekPenaltyDesc,
-            sizeof(seekPenaltyDesc),
-            &seekBytesReturned,
-            nullptr
-        );
-
-        if (result)
+        if (!DeviceIoControl(device, IOCTL_STORAGE_QUERY_PROPERTY, &seekPenaltyQuery, sizeof(seekPenaltyQuery), nullptr, 0, nullptr, nullptr))
         {
-            // SSDs typically have no seek penalty (IncursSeekPenalty = FALSE)
-            // HDDs typically have seek penalty (IncursSeekPenalty = TRUE)
-            if (!seekPenaltyDesc.IncursSeekPenalty)
-            {
-                isSolidState = TRUE;
-            }
+            *isSSD = FALSE;
+            return S_OK;
         }
 
-        // Method 3: Check for TRIM support (optional)
-        if (!isSolidState)
+        DEVICE_SEEK_PENALTY_DESCRIPTOR seekPenalty{};
+        if (!DeviceIoControl(device, IOCTL_STORAGE_QUERY_PROPERTY, &seekPenaltyQuery, sizeof(seekPenaltyQuery), &seekPenalty, sizeof(seekPenalty), &bytesReturned, nullptr))
         {
-            STORAGE_PROPERTY_QUERY trimQuery = {};
-            trimQuery.PropertyId = StorageDeviceTrimProperty;
-            trimQuery.QueryType = PropertyStandardQuery;
-
-            DEVICE_TRIM_DESCRIPTOR trimDesc = {};
-            DWORD trimBytesReturned = 0;
-
-            result = DeviceIoControl(
-                hDrive,
-                IOCTL_STORAGE_QUERY_PROPERTY,
-                &trimQuery,
-                sizeof(trimQuery),
-                &trimDesc,
-                sizeof(trimDesc),
-                &trimBytesReturned,
-                nullptr
-            );
-
-            if (result && trimDesc.TrimEnabled)
-            {
-                // Device supports TRIM, likely an SSD
-                isSolidState = TRUE;
-            }
+            RETURN_LAST_ERROR_MSG("Failed to query IncursSeekPenalty.");
         }
+
+        *isSSD = seekPenalty.IncursSeekPenalty ? FALSE : TRUE;
+        return S_OK;
     }
 
-    delete[] buffer;
-    CloseHandle(hDrive);
+    HRESULT __stdcall HutaoNativePhysicalDrive::IsPathOnSolidStateDrive(PCWSTR root, BOOL* isSSD)
+    {
+        RETURN_HR_IF_MSG(E_INVALIDARG, root == nullptr || root[0] == L'\0',
+            "The argument 'root' must not be null or empty.");
+        RETURN_HR_IF_NULL_MSG(E_POINTER, isSSD, "The argument 'isSSD' must not be null.");
 
-    *isSSD = isSolidState;
-    return S_OK;
+        std::wstring path(root);
+        if (!path.empty())
+        {
+            // The original strips the trailing character unconditionally.
+            path.pop_back();
+        }
+
+        wil::unique_hfile logical = OpenDevice((L"\\\\.\\" + path).c_str());
+        RETURN_LAST_ERROR_IF_MSG(!logical, "Failed to open the logical drive.");
+
+        DWORD diskNumber = 0;
+        RETURN_IF_FAILED(GetDiskNumber(logical.get(), &diskNumber));
+
+        const std::wstring physicalPath = L"\\\\.\\PHYSICALDRIVE" + std::to_wstring(diskNumber);
+        wil::unique_hfile physical = OpenDevice(physicalPath.c_str());
+        RETURN_LAST_ERROR_IF_MSG(!physical, "Failed to open the physical drive.");
+
+        RETURN_IF_FAILED(IsSolidState(physical.get(), isSSD));
+        return S_OK;
+    }
 }

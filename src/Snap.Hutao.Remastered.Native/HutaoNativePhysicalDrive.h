@@ -1,13 +1,19 @@
 ﻿#pragma once
 
-#include "IHutaoNativePhysicalDrive.h"
-#include "CustomImplements.h"
+#include "pch.h"
 
-class HutaoNativePhysicalDrive : public hutao::CustomImplements<HutaoNativePhysicalDrive, IHutaoNativePhysicalDrive>
+namespace hutao
 {
-public:
-    HutaoNativePhysicalDrive() = default;
-    ~HutaoNativePhysicalDrive() = default;
+    class HutaoNativePhysicalDrive : public Microsoft::WRL::RuntimeClass<
+        Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
+        IAgileObject,
+        IHutaoNativePhysicalDrive>
+    {
+    public:
+        HRESULT __stdcall IsPathOnSolidStateDrive(PCWSTR root, BOOL* isSSD) override;
 
-    HRESULT __stdcall IsPathOnSolidStateDrive(PCWSTR root, BOOL* isSSD) noexcept;
-};
+    private:
+        static HRESULT GetDiskNumber(HANDLE device, DWORD* diskNumber);
+        static HRESULT IsSolidState(HANDLE device, BOOL* isSSD);
+    };
+}

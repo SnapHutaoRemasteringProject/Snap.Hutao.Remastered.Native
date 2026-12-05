@@ -1,5 +1,8 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Import Project="..\packages\Microsoft.Windows.CppWinRT.2.0.250303.1\build\native\Microsoft.Windows.CppWinRT.props" Condition="Exists('..\packages\Microsoft.Windows.CppWinRT.2.0.250303.1\build\native\Microsoft.Windows.CppWinRT.props')" />
+  <Import Project="..\packages\Microsoft.Windows.ImplementationLibrary.1.0.250325.1\build\native\Microsoft.Windows.ImplementationLibrary.targets" Condition="Exists('..\packages\Microsoft.Windows.ImplementationLibrary.1.0.250325.1\build\native\Microsoft.Windows.ImplementationLibrary.targets')" />
+  <Import Project="$(UserProfile)\.nuget\packages\microsoft.windows.implementationlibrary\1.0.250325.1\build\native\Microsoft.Windows.ImplementationLibrary.targets" Condition="!Exists('..\packages\Microsoft.Windows.ImplementationLibrary.1.0.250325.1\build\native\Microsoft.Windows.ImplementationLibrary.targets') And Exists('$(UserProfile)\.nuget\packages\microsoft.windows.implementationlibrary\1.0.250325.1\build\native\Microsoft.Windows.ImplementationLibrary.targets')" />
   <ItemGroup Label="ProjectConfigurations">
     <ProjectConfiguration Include="Debug|x64">
       <Configuration>Debug</Configuration>
@@ -16,6 +19,8 @@
     <ProjectGuid>{cc6cdca8-cf03-4eec-ba1a-cebaf368b252}</ProjectGuid>
     <RootNamespace>SnapHutaoRemasteredNative</RootNamespace>
     <WindowsTargetPlatformVersion>10.0.26100.0</WindowsTargetPlatformVersion>
+    <CppWinRTEnabled>true</CppWinRTEnabled>
+    <CppWinRTSDKReferences>..\packages\Microsoft.WindowsAppSDK.InteractiveExperiences.2.7.1-experimental\metadata\10.0.18362.0\Microsoft.UI.winmd;..\packages\Microsoft.WindowsAppSDK.InteractiveExperiences.2.7.1-experimental\metadata\10.0.18362.0\Microsoft.Foundation.winmd;..\packages\Microsoft.WindowsAppSDK.InteractiveExperiences.2.7.1-experimental\metadata\10.0.18362.0\Microsoft.Graphics.winmd</CppWinRTSDKReferences>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
@@ -93,7 +98,7 @@
     </ClCompile>
     <ClCompile Include="DllInjectionUtils.cpp" />
     <ClCompile Include="dllmain.cpp" />
-    <ClCompile Include="Error.cpp" />
+    <ClCompile Include="FrameworkTheming.cpp" />
     <ClCompile Include="HookUtils.cpp" />
     <ClCompile Include="HutaoNative.cpp" />
     <ClCompile Include="HutaoNativeDeviceCapabilities.cpp" />
@@ -109,10 +114,6 @@
     <ClCompile Include="HutaoNativeWindowNonRude.cpp" />
     <ClCompile Include="HutaoNativeWindowSubclass.cpp" />
     <ClCompile Include="HutaoString.cpp" />
-    <ClCompile Include="HutaoAString.cpp" />
-    <ClCompile Include="IHutaoNative.cpp" />
-    <ClCompile Include="IHutaoNativeLoopbackSupport.cpp" />
-    <ClCompile Include="IHutaoString.cpp" />
     <ClCompile Include="MemoryUtils.cpp" />
     <ClCompile Include="PrivilegeUtils.cpp" />
     <ClCompile Include="ProcessUtils.cpp" />
@@ -123,13 +124,10 @@
     <ClCompile Include="WindowUtils.cpp" />
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="CustomImplements.h" />
-    <ClInclude Include="Error.h" />
-    <ClInclude Include="HutaoAString.h" />
-    <ClInclude Include="HutaoNativeHotKeyActionCallback.h" />
-    <ClInclude Include="HutaoNativeNotifyIconCallback.h" />
-    <ClInclude Include="HutaoNativeRegistryNotificationCallBack.h" />
+    <ClInclude Include="FrameworkTheming.h" />
+    <ClInclude Include="HutaoNativeInterfaces.h" />
     <ClInclude Include="pch.h" />
+    <ClInclude Include="Theme.h" />
     <ClInclude Include="WindowUtils.h" />
     <ClInclude Include="DllInjectionUtils.h" />
     <ClInclude Include="dllmain.h" />
@@ -142,46 +140,25 @@
     <ClInclude Include="HutaoNativeNotifyIcon.h" />
     <ClInclude Include="HutaoNativeHotKeyAction.h" />
     <ClInclude Include="HutaoNativeProcess.h" />
-    <ClInclude Include="HutaoNativeLoggingCallback.h" />
+    <ClInclude Include="HutaoNativeLogicalDrive.h" />
     <ClInclude Include="HutaoNativeLoopbackSupport.h" />
-    <ClInclude Include="HutaoNativeMessageCallback.h" />
     <ClInclude Include="HutaoNativePhysicalDrive.h" />
     <ClInclude Include="HutaoNativeWindowNonRude.h" />
     <ClInclude Include="HutaoNativeWindowSubclass.h" />
-    <ClInclude Include="HutaoPrivateWindowsVersion.h" />
-    <ClInclude Include="IHutaoNativeDeviceCapabilities.h" />
-    <ClInclude Include="IHutaoNativeFileSystem.h" />
-    <ClInclude Include="IHutaoNativeHotKeyAction.h" />
-    <ClInclude Include="IHutaoNativeInputLowLevelKeyboardSource.h" />
-    <ClInclude Include="IHutaoNativeLogicalDrive.h" />
-    <ClInclude Include="IHutaoNativeNotifyIcon.h" />
-    <ClInclude Include="IHutaoNativePhysicalDrive.h" />
     <ClInclude Include="HutaoNativeRegistryNotification.h" />
-    <ClInclude Include="HutaoNativeWindowSubclassCallback.h" />
-    <ClInclude Include="HutaoNativeHotKeyBeforeSwitchCallback.h" />
     <ClInclude Include="HotKeyCallbackManager.h" />
     <ClInclude Include="HutaoString.h" />
-    <ClInclude Include="IHutaoNative.h" />
-    <ClInclude Include="IHutaoNativeLoopbackSupport.h" />
-    <ClInclude Include="IHutaoNativeProcess.h" />
-    <ClInclude Include="IHutaoNativeRegistryNotification.h" />
-    <ClInclude Include="IHutaoNativeWindowNonRude.h" />
-    <ClInclude Include="IHutaoNativeWindowSubclass.h" />
-    <ClInclude Include="IHutaoString.h" />
     <ClInclude Include="MemoryUtils.h" />
     <ClInclude Include="PrivilegeUtils.h" />
     <ClInclude Include="ProcessUtils.h" />
     <ClInclude Include="StringUtils.h" />
-    <ClInclude Include="Types.h" />
+    <ClInclude Include="types.h" />
     <ClInclude Include="WilCallbacksManager.h" />
     <ClInclude Include="HutaoNativeInputLowLevelKeyboardSource.h" />
-    <ClInclude Include="IHutaoNativeFileSystem2.h" />
-    <ClInclude Include="IHutaoNativeFileSystem3.h" />
-    <ClInclude Include="IHutaoNativeFileSystem4.h" />
-    <ClInclude Include="IHutaoNativeFileSystem5.h" />
-    <ClInclude Include="IHutaoNativeFileSystem6.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
+    <Import Project="..\packages\Microsoft.Windows.CppWinRT.2.0.250303.1\build\native\Microsoft.Windows.CppWinRT.targets" Condition="Exists('..\packages\Microsoft.Windows.CppWinRT.2.0.250303.1\build\native\Microsoft.Windows.CppWinRT.targets')" />
   </ImportGroup>
 </Project>
+

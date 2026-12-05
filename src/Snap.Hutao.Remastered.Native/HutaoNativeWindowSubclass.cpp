@@ -1,271 +1,150 @@
 ﻿#include "pch.h"
 #include "HutaoNativeWindowSubclass.h"
+
 #include <CommCtrl.h>
-#include <shobjidl.h>
-#include <dwmapi.h> 
+#include <dwmapi.h>
 
 #pragma comment(lib, "Comctl32.lib")
-#pragma comment(lib, "Ole32.lib")
 #pragma comment(lib, "dwmapi.lib")
 
-static LRESULT CALLBACK SubclassWndProc(
-    HWND hWnd,
-    UINT uMsg,
-    WPARAM wParam,
-    LPARAM lParam,
-    UINT_PTR uIdSubclass,
-    DWORD_PTR dwRefData)
+namespace hutao
 {
-    if (uMsg == WM_PAINT)
+    namespace
     {
-        ThrowForHR(DwmFlush(), "Failed to perform DwmFlush in WM_PAINT");
+        constexpr UINT_PTR WINDOW_SUBCLASS_ID = 0x65;
     }
 
-    HutaoNativeWindowSubclass* pThis = reinterpret_cast<HutaoNativeWindowSubclass*>(dwRefData);
-    if (pThis == nullptr)
+    UINT HutaoNativeWindowSubclass::TaskbarButtonCreatedMessage()
     {
+        static const UINT message = RegisterWindowMessageW(L"TaskbarButtonCreated");
+        return message;
+    }
+
+    HutaoNativeWindowSubclass::HutaoNativeWindowSubclass(
+        HWND hWnd,
+        HutaoNativeWindowSubclassCallback callback,
+        GCHandle userData)
+        : m_hWnd(hWnd)
+        , m_callback(callback)
+        , m_userData(userData)
+    {
+    }
+
+    HutaoNativeWindowSubclass::~HutaoNativeWindowSubclass()
+    {
+        if (m_attached)
+        {
+            Detach();
+        }
+    }
+
+    LRESULT CALLBACK HutaoNativeWindowSubclass::SubclassProcedure(
+        HWND hWnd,
+        UINT uMsg,
+        WPARAM wParam,
+        LPARAM lParam,
+        UINT_PTR,
+        DWORD_PTR dwRefData)
+    {
+        auto* self = reinterpret_cast<HutaoNativeWindowSubclass*>(dwRefData);
+        if (!self)
+        {
+            return 0;
+        }
+
+        if (uMsg == TaskbarButtonCreatedMessage())
+        {
+            self->m_isTaskbarButtonCreated = true;
+        }
+
+        if (uMsg == WM_PAINT)
+        {
+            if (self->m_isCompositionEnabled)
+            {
+                const HRESULT hr = DwmFlush();
+                if (hr != HRESULT_FROM_WIN32(ERROR_TIMEOUT) &&
+                    hr != HRESULT_FROM_WIN32(ERROR_BUSY) &&
+                    hr != S_OK)
+                {
+                    LOG_HR_MSG(hr, "Failed to perform DwmFlush in WM_PAINT");
+                }
+            }
+
+            return DefSubclassProc(hWnd, uMsg, wParam, lParam);
+        }
+
+        if (self->m_callback)
+        {
+            LRESULT result = 0;
+            if (!self->m_callback(hWnd, uMsg, wParam, lParam, self->m_userData, &result))
+            {
+                return result;
+            }
+        }
+
         return DefSubclassProc(hWnd, uMsg, wParam, lParam);
     }
 
-    if (pThis->m_callback.has_value())
+    HRESULT __stdcall HutaoNativeWindowSubclass::Attach()
     {
-        LRESULT lResult = 0;
-        BOOL kontinue = pThis->m_callback.value()(hWnd, uMsg, wParam, lParam, pThis->m_userData, &lResult);
-        if (!kontinue)
+        RETURN_IF_FAILED_MSG(DwmIsCompositionEnabled(&m_isCompositionEnabled),
+            "Failed to determine whether desktop composition is enabled.");
+
+        if (!SetWindowSubclass(m_hWnd, &SubclassProcedure, WINDOW_SUBCLASS_ID, reinterpret_cast<DWORD_PTR>(this)))
         {
-            return lResult;
+            RETURN_HR_MSG(E_FAIL, "Failed to set window subclass.");
         }
-    }
 
-    return DefSubclassProc(hWnd, uMsg, wParam, lParam);
-}
-
-HutaoNativeWindowSubclass::HutaoNativeWindowSubclass(HWND hWnd, HutaoNativeWindowSubclassCallback callback, GCHandle userData)
-    : m_hWnd(hWnd)
-    , m_callback(callback)
-    , m_userData(userData)
-    , m_originalWndProc(nullptr)
-    , m_attached(false)
-{
-}
-
-HutaoNativeWindowSubclass::~HutaoNativeWindowSubclass()
-{
-    if (m_attached)
-    {
-        Detach();
-    }
-}
-
-HRESULT __stdcall HutaoNativeWindowSubclass::Attach()
-{
-    if (m_attached)
-    {
-        return S_FALSE;
-    }
-
-    if (m_hWnd == nullptr || !IsWindow(m_hWnd))
-    {
-        return E_INVALIDARG;
-    }
-
-    BOOL IsCompositionEnabled;
-    ThrowForHRAndReturn(DwmIsCompositionEnabled(&IsCompositionEnabled), "Failed to determine whether desktop composition is enabled");
-
-    if (!IsCompositionEnabled)
-    {
-        ThrowForHRAndReturn(E_UNEXPECTED, "Failed to determine whether desktop composition is enabled");
-    }
-
-    BOOL result = SetWindowSubclass(
-        m_hWnd,
-        SubclassWndProc,
-        WINDOW_SUBCLASS_ID,
-        reinterpret_cast<DWORD_PTR>(this));
-
-    if (result)
-    {
         m_attached = true;
         return S_OK;
     }
-    else
-    {
-        return HRESULT_FROM_WIN32(GetLastError());
-    }
-}
 
-HRESULT __stdcall HutaoNativeWindowSubclass::Detach()
-{
-    if (!m_attached)
+    HRESULT __stdcall HutaoNativeWindowSubclass::Detach()
     {
-        return S_FALSE;
-    }
+        if (!m_attached)
+        {
+            return S_OK;
+        }
 
-    if (m_hWnd == nullptr || !IsWindow(m_hWnd))
-    {
-        return E_INVALIDARG;
-    }
+        if (IsWindow(m_hWnd) && !RemoveWindowSubclass(m_hWnd, &SubclassProcedure, WINDOW_SUBCLASS_ID))
+        {
+            RETURN_HR_MSG(E_FAIL, "Failed to remove window subclass.");
+        }
 
-    BOOL result = RemoveWindowSubclass(
-        m_hWnd,
-        SubclassWndProc,
-        WINDOW_SUBCLASS_ID);
-
-    if (result)
-    {
         m_attached = false;
         return S_OK;
     }
-    else
-    {
-        return HRESULT_FROM_WIN32(GetLastError());
-    }
-}
 
-HutaoNativeWindowSubclass2::HutaoNativeWindowSubclass2()
-    : m_initialized(false)
-    , m_pTaskbarList(nullptr)
-{
-}
-
-HutaoNativeWindowSubclass2::~HutaoNativeWindowSubclass2()
-{
-    if (m_pTaskbarList)
+    HRESULT __stdcall HutaoNativeWindowSubclass::InitializeTaskbarProgress()
     {
-        m_pTaskbarList->Release();
-        m_pTaskbarList = nullptr;
-    }
-}
+        RETURN_HR_IF_MSG(HRESULT_FROM_WIN32(ERROR_NOT_READY), !m_attached,
+            "Window subclass is not attached.");
 
-HRESULT __stdcall HutaoNativeWindowSubclass2::InitializeTaskbarProgress()
-{
-    if (m_initialized)
-    {
-        return S_FALSE;
+        m_taskbarList.reset();
+        RETURN_IF_FAILED_MSG(
+            CoCreateInstance(CLSID_TaskbarList, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(m_taskbarList.put())),
+            "Failed to create TaskbarList.");
+        RETURN_IF_FAILED_MSG(m_taskbarList->HrInit(), "Failed to initialize TaskbarList.");
+        return S_OK;
     }
 
-    INITCOMMONCONTROLSEX icex;
-    icex.dwSize = sizeof(INITCOMMONCONTROLSEX);
-    icex.dwICC = ICC_PROGRESS_CLASS;
-
-    if (!InitCommonControlsEx(&icex))
+    HRESULT __stdcall HutaoNativeWindowSubclass::SetTaskbarProgress(UINT32 flags, ULONGLONG value, ULONGLONG maximum)
     {
-        return HRESULT_FROM_WIN32(GetLastError());
-    }
+        RETURN_HR_IF_MSG(HRESULT_FROM_WIN32(ERROR_NOT_READY), !m_taskbarList,
+            "Taskbar button not created.");
 
-    HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    if (FAILED(hr) && hr != RPC_E_CHANGED_MODE)
-    {
-        return hr;
-    }
+        RETURN_IF_FAILED_MSG(
+            m_taskbarList->SetProgressState(m_hWnd, static_cast<TBPFLAG>(flags)),
+            "Failed to set progress state.");
 
-    hr = CoCreateInstance(CLSID_TaskbarList, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&m_pTaskbarList));
-    if (SUCCEEDED(hr) && m_pTaskbarList)
-    {
-        hr = m_pTaskbarList->HrInit();
-        if (SUCCEEDED(hr))
+        if ((flags & TBPF_INDETERMINATE) != 0)
         {
-            m_initialized = true;
             return S_OK;
         }
-        else
-        {
-            m_pTaskbarList->Release();
-            m_pTaskbarList = nullptr;
-            return hr;
-        }
+
+        RETURN_IF_FAILED_MSG(
+            m_taskbarList->SetProgressValue(m_hWnd, value, maximum),
+            "Failed to set progress value.");
+        return S_OK;
     }
-    else
-    {
-        return hr;
-    }
-}
-
-HRESULT __stdcall HutaoNativeWindowSubclass2::SetTaskbarProgress(
-    UINT32 flags,
-    ULONGLONG value,
-    ULONGLONG maximum)
-{
-    if (!m_initialized)
-    {
-        // 如果没有初始化，尝试初始化
-        HRESULT hr = InitializeTaskbarProgress();
-        if (FAILED(hr))
-        {
-            return hr;
-        }
-    }
-
-    if (!m_pTaskbarList)
-    {
-        return E_UNEXPECTED;
-    }
-
-    // 获取调用线程的窗口句柄
-    HWND hWnd = GetActiveWindow();
-    if (hWnd == nullptr)
-    {
-        // 如果没有活动窗口，尝试获取控制台窗口
-        hWnd = GetConsoleWindow();
-        if (hWnd == nullptr)
-        {
-            return HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE);
-        }
-    }
-
-    // 根据flags设置进度状态
-    TBPFLAG tbpFlags = TBPF_NORMAL;
-
-    switch (flags)
-    {
-        case 0: // 正常进度
-            tbpFlags = TBPF_NORMAL;
-            break;
-        case 1: // 暂停/错误状态
-            tbpFlags = TBPF_ERROR;
-            break;
-        case 2: // 暂停状态
-            tbpFlags = TBPF_PAUSED;
-            break;
-        case 3: // 不确定状态
-            tbpFlags = TBPF_INDETERMINATE;
-            break;
-        case 4: // 无进度
-            tbpFlags = TBPF_NOPROGRESS;
-            break;
-        default:
-            tbpFlags = TBPF_NORMAL;
-            break;
-    }
-
-    // 首先设置进度状态
-    HRESULT hr = m_pTaskbarList->SetProgressState(hWnd, tbpFlags);
-    if (FAILED(hr))
-    {
-        return hr;
-    }
-
-    // 如果状态不是无进度或不确定状态，则设置进度值
-    if (tbpFlags != TBPF_NOPROGRESS && tbpFlags != TBPF_INDETERMINATE)
-    {
-        // 确保maximum不为0，避免除零错误
-        if (maximum == 0)
-        {
-            maximum = 100; // 默认最大值
-        }
-
-        // 确保value不超过maximum
-        if (value > maximum)
-        {
-            value = maximum;
-        }
-
-        hr = m_pTaskbarList->SetProgressValue(hWnd, value, maximum);
-        if (FAILED(hr))
-        {
-            return hr;
-        }
-    }
-
-    return S_OK;
 }

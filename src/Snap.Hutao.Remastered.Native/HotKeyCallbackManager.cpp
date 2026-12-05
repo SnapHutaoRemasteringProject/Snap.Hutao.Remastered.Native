@@ -1,37 +1,33 @@
 ﻿#include "pch.h"
 #include "HotKeyCallbackManager.h"
-#include "HutaoNativeHotKeyBeforeSwitchCallback.h"
 
-HotKeyCallbackManager::HotKeyCallbackManager()
+namespace hutao
 {
-}
-
-HotKeyCallbackManager::~HotKeyCallbackManager()
-{
-}
-
-void HotKeyCallbackManager::Initialize(HutaoNativeHotKeyBeforeSwitchCallback callback)
-{
-    callback_ = callback;
-}
-
-HutaoNativeHotKeyBeforeSwitchCallback HotKeyCallbackManager::GetCallback()
-{
-    return callback_;
-}
-
-BOOL HotKeyCallbackManager::InvokeCallback()
-{
-    if (callback_.has_value())
+    namespace
     {
-        return callback_.value()();
+        wil::critical_section g_lock;
+        HutaoNativeHotKeyBeforeSwitchCallback g_callback{ nullptr };
     }
-    return TRUE; // 如果没有回调，默认允许切换
-}
 
-void HotKeyCallbackManager::ClearCallback()
-{
-    callback_ = {};
-}
+    void SetHotKeyBeforeSwitchCallback(HutaoNativeHotKeyBeforeSwitchCallback callback)
+    {
+        auto guard = g_lock.lock();
+        g_callback = callback;
+    }
 
-HotKeyCallbackManager hotKeyCallbackManager = HotKeyCallbackManager();
+    bool InvokeHotKeyBeforeSwitchCallback()
+    {
+        HutaoNativeHotKeyBeforeSwitchCallback callback = nullptr;
+        {
+            auto guard = g_lock.lock();
+            callback = g_callback;
+        }
+
+        if (!callback)
+        {
+            return true;
+        }
+
+        return callback() != FALSE;
+    }
+}

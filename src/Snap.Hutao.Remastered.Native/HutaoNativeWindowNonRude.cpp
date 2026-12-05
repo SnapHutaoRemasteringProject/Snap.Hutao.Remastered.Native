@@ -1,53 +1,43 @@
 ﻿#include "pch.h"
 #include "HutaoNativeWindowNonRude.h"
 
-HutaoNativeWindowNonRude::HutaoNativeWindowNonRude(HWND hWnd)
-    : m_hWnd(hWnd)
-    , m_attached(false)
-    , m_originalStyle(0)
+namespace hutao
 {
-}
-
-HutaoNativeWindowNonRude::~HutaoNativeWindowNonRude()
-{
-    if (m_attached)
+    HRESULT __stdcall HutaoNativeWindowNonRude::Attach()
     {
-        Detach();
-    }
-}
+        if (m_attached)
+        {
+            return S_OK;
+        }
 
-HRESULT __stdcall HutaoNativeWindowNonRude::Attach()
-{
-    if (m_attached)
-    {
-        return S_FALSE;
-    }
+        if (!SetPropW(m_hWnd, L"NonRudeHWND", reinterpret_cast<HANDLE>(TRUE)))
+        {
+            RETURN_LAST_ERROR_MSG("Failed to set NonRudeHWND property.");
+        }
 
-    if (m_hWnd == nullptr || !IsWindow(m_hWnd))
-    {
-        return E_INVALIDARG;
+        m_attached = true;
+        return S_OK;
     }
 
-    SetPropW(m_hWnd, L"NonRudeHWND", (HANDLE)TRUE);
-
-    m_attached = true;
-    return S_OK;
-}
-
-HRESULT __stdcall HutaoNativeWindowNonRude::Detach()
-{
-    if (!m_attached)
+    HRESULT __stdcall HutaoNativeWindowNonRude::Detach()
     {
-        return S_FALSE;
+        if (!m_attached)
+        {
+            return S_OK;
+        }
+
+        if (IsWindow(m_hWnd))
+        {
+            RemovePropW(m_hWnd, L"NonRudeHWND");
+
+            const DWORD error = GetLastError();
+            if (error != ERROR_NOT_FOUND && error != ERROR_SUCCESS)
+            {
+                RETURN_WIN32_MSG(error, "Failed to remove NonRudeHWND property.");
+            }
+        }
+
+        m_attached = false;
+        return S_OK;
     }
-
-    if (m_hWnd == nullptr || !IsWindow(m_hWnd))
-    {
-        return E_INVALIDARG;
-    }
-
-    SetPropW(m_hWnd, L"NonRudeHWND", (HANDLE)FALSE);
-
-    m_attached = false;
-    return S_OK;
 }

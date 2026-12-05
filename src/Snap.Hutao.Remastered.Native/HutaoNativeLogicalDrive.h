@@ -1,15 +1,20 @@
-﻿#pragma once
+#pragma once
 
-#include "IHutaoNativeLogicalDrive.h"
-#include "CustomImplements.h"
-#include <Windows.h>
+#include "pch.h"
 
-class HutaoNativeLogicalDrive : public hutao::CustomImplements<HutaoNativeLogicalDrive, IHutaoNativeLogicalDrive>
+namespace hutao
 {
-public:
-    HutaoNativeLogicalDrive() = default;
-    ~HutaoNativeLogicalDrive() = default;
+    class HutaoNativeLogicalDrive : public Microsoft::WRL::RuntimeClass<
+        Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
+        IAgileObject,
+        IHutaoNativeLogicalDrive>
+    {
+    public:
+        HRESULT __stdcall GetDiskFreeSpace(PCWSTR path, long long* bytes) override;
 
-    // IHutaoNativeLogicalDrive methods
-    HRESULT __stdcall GetDiskFreeSpace(PCWSTR path, long* bytes) noexcept;
-};
+    private:
+        static HRESULT QueryDiskFreeSpace(PCWSTR path, ULARGE_INTEGER* size);
+    };
+}
+
+

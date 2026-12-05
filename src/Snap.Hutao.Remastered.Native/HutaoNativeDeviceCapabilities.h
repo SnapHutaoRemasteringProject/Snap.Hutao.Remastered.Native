@@ -1,15 +1,15 @@
 ﻿#pragma once
 
-#include "IHutaoNativeDeviceCapabilities.h"
-#include "CustomImplements.h"
-#include <Windows.h>
+#include "pch.h"
 
-class HutaoNativeDeviceCapabilities : public hutao::CustomImplements<HutaoNativeDeviceCapabilities, IHutaoNativeDeviceCapabilities>
+namespace hutao
 {
-public:
-    HutaoNativeDeviceCapabilities() = default;
-    ~HutaoNativeDeviceCapabilities() = default;
-
-    // IHutaoNativeDeviceCapabilities methods
-    HRESULT __stdcall GetPrimaryScreenVerticalRefreshRate(int* refreshRate) noexcept;
-};
+    class HutaoNativeDeviceCapabilities : public Microsoft::WRL::RuntimeClass<
+        Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
+        IAgileObject,
+        IHutaoNativeDeviceCapabilities>
+    {
+    public:
+        HRESULT __stdcall GetPrimaryScreenVerticalRefreshRate(int* refreshRate) override;
+    };
+}

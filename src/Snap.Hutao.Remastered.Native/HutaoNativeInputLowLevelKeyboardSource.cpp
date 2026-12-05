@@ -1,69 +1,72 @@
 ﻿#include "pch.h"
 #include "HutaoNativeInputLowLevelKeyboardSource.h"
 
-static HHOOK g_keyboardHook = nullptr;
-static void* g_callback = nullptr;
+extern HMODULE g_hInstance;
 
-static LRESULT CALLBACK LowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lParam)
+namespace hutao
 {
-    if (nCode >= 0 && g_callback != nullptr)
+    wil::critical_section HutaoNativeInputLowLevelKeyboardSource::s_lock;
+    HHOOK HutaoNativeInputLowLevelKeyboardSource::s_hook = nullptr;
+    std::vector<HutaoNativeInputLowLevelKeyboardSourceCallback> HutaoNativeInputLowLevelKeyboardSource::s_callbacks;
+
+    LRESULT CALLBACK HutaoNativeInputLowLevelKeyboardSource::LowLevelKeyboardProc(int code, WPARAM wParam, LPARAM lParam)
     {
-        typedef BOOL (CALLBACK* KeyboardCallback)(uint, KBDLLHOOKSTRUCT*);
-        KeyboardCallback callback = reinterpret_cast<KeyboardCallback>(g_callback);
-        
-        KBDLLHOOKSTRUCT* pKeyboardStruct = reinterpret_cast<KBDLLHOOKSTRUCT*>(lParam);
-        uint message = static_cast<uint>(wParam);
-        
-        if (callback && callback(message, pKeyboardStruct))
+        if (code >= 0)
         {
-            return 1;
+            auto* keyboard = reinterpret_cast<KBDLLHOOKSTRUCT*>(lParam);
+            std::vector<HutaoNativeInputLowLevelKeyboardSourceCallback> callbacks;
+            {
+                auto guard = s_lock.lock();
+                callbacks = s_callbacks;
+            }
+
+            for (auto callback : callbacks)
+            {
+                if (callback && callback(static_cast<uint>(wParam), keyboard))
+                {
+                    return 1;
+                }
+            }
         }
-    }
-    
-    return CallNextHookEx(g_keyboardHook, nCode, wParam, lParam);
-}
 
-HRESULT __stdcall HutaoNativeInputLowLevelKeyboardSource::Attach(intptr_t callback) noexcept
-{
-    if (callback == 0)
-    {
-        return E_INVALIDARG;
+        return CallNextHookEx(s_hook, code, wParam, lParam);
     }
-    
-    if (g_keyboardHook != nullptr)
-    {
-        UnhookWindowsHookEx(g_keyboardHook);
-        g_keyboardHook = nullptr;
-    }
-    
-    g_callback = reinterpret_cast<void*>(callback);
-    
-    g_keyboardHook = SetWindowsHookExW(
-        WH_KEYBOARD_LL,
-        LowLevelKeyboardProc,
-        GetModuleHandleW(nullptr),
-        0
-    );
-    
-    if (g_keyboardHook == nullptr)
-    {
-        DWORD error = GetLastError();
-        g_callback = nullptr;
-        return HRESULT_FROM_WIN32(error);
-    }
-    
-    return S_OK;
-}
 
-HRESULT __stdcall HutaoNativeInputLowLevelKeyboardSource::Detach(intptr_t callback) noexcept
-{
-    if (g_keyboardHook != nullptr)
+    HRESULT __stdcall HutaoNativeInputLowLevelKeyboardSource::Attach(HutaoNativeInputLowLevelKeyboardSourceCallback callback)
     {
-        UnhookWindowsHookEx(g_keyboardHook);
-        g_keyboardHook = nullptr;
-        g_callback = nullptr;
+        RETURN_HR_IF_NULL_MSG(E_POINTER, callback, "The argument 'callback' must not be null.");
+
+        auto guard = s_lock.lock();
+
+        if (!s_hook)
+        {
+            RETURN_HR_IF_MSG(E_UNEXPECTED, !g_hInstance, "Module handle is null.");
+            s_hook = SetWindowsHookExW(WH_KEYBOARD_LL, &LowLevelKeyboardProc, g_hInstance, 0);
+            RETURN_LAST_ERROR_IF_MSG(!s_hook, "Failed to set low level keyboard hook.");
+        }
+
+        s_callbacks.push_back(callback);
         return S_OK;
     }
-    
-    return S_OK;
+
+    HRESULT __stdcall HutaoNativeInputLowLevelKeyboardSource::Detach(HutaoNativeInputLowLevelKeyboardSourceCallback callback)
+    {
+        RETURN_HR_IF_NULL_MSG(E_POINTER, callback, "The argument 'callback' must not be null.");
+
+        auto guard = s_lock.lock();
+
+        const auto it = std::find(s_callbacks.begin(), s_callbacks.end(), callback);
+        if (it != s_callbacks.end())
+        {
+            s_callbacks.erase(it);
+        }
+
+        if (s_callbacks.empty() && s_hook)
+        {
+            UnhookWindowsHookEx(s_hook);
+            s_hook = nullptr;
+        }
+
+        return S_OK;
+    }
 }

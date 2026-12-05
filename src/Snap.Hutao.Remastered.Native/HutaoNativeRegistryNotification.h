@@ -1,35 +1,26 @@
 ﻿#pragma once
 
-#include "IHutaoNativeRegistryNotification.h"
-#include "HutaoNativeRegistryNotificationCallBack.h"
-#include "types.h"
-#include "CustomImplements.h"
-#include <Windows.h>
-#include <thread>
-#include <atomic>
+#include "pch.h"
 
-class HutaoNativeRegistryNotification : public hutao::CustomImplements<HutaoNativeRegistryNotification, IHutaoNativeRegistryNotification>
+namespace hutao
 {
-public:
-    HutaoNativeRegistryNotification(HutaoString keyPath);
-    ~HutaoNativeRegistryNotification();
+    class HutaoNativeRegistryNotification : public Microsoft::WRL::RuntimeClass<
+        Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
+        IAgileObject,
+        IHutaoNativeRegistryNotification>
+    {
+    public:
+        HutaoNativeRegistryNotification(HKEY rootKey, std::wstring subKey)
+            : m_rootKey(rootKey)
+            , m_subKey(std::move(subKey))
+        {
+        }
 
-    virtual HRESULT __stdcall Start(HutaoNativeRegistryNotificationCallBack callback, GCHandle userData) override;
+        HRESULT __stdcall Start(HutaoNativeRegistryNotificationCallback callback, GCHandle userData) override;
 
-private:
-    static DWORD WINAPI NotificationThreadProc(LPVOID lpParameter);
-    void NotificationThread();
-
-    std::thread notificationThread_;
-    std::atomic<bool> stopRequested_{false};
-    HutaoNativeRegistryNotificationCallBack callback_;
-    GCHandle userData_ = 0;
-    HKEY hKey_ = nullptr;
-
-    // Store the registry key path passed from managed code
-    HutaoString keyPath_;
-
-    // Parse a registry path like "HKEY_CURRENT_USER\\Software\\..." or "HKCU\\Software\\..."
-    // Returns true on success and fills outRootKey and outSubKey (outSubKey may be empty)
-    bool ParseRegistryPath(const HutaoString& path, HKEY& outRootKey, HutaoString& outSubKey);
-};
+    private:
+        const HKEY m_rootKey;
+        const std::wstring m_subKey;
+        wil::unique_registry_watcher_nothrow m_watcher;
+    };
+}

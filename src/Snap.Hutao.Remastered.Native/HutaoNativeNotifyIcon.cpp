@@ -1,283 +1,437 @@
 ﻿#include "pch.h"
 #include "HutaoNativeNotifyIcon.h"
-#include <shellapi.h>
 
-namespace
+#include <winrt/Microsoft.UI.Windowing.h>
+#include <winrt/Windows.Foundation.Metadata.h>
+
+namespace hutao
 {
-    const wchar_t* WINDOW_CLASS_NAME = L"HutaoNativeNotifyIconWindowClass";
-    const UINT WM_NOTIFYICON_CALLBACK = WM_APP + 1;
+    namespace
+    {
+        constexpr PCWSTR WINDOW_CLASS_NAME = L"SnapHutaoNotifyIconMessageWindowClass";
+        constexpr UINT NOTIFY_ICON_CALLBACK_MESSAGE = WM_APP + 1;
+        constexpr UINT TIMER_ID = 1;
 
-    UINT GetTaskbarCreatedMessage()
+        void InitializePromotionTracking(const GUID& id, wil::unique_hkey& key)
+        {
+            wchar_t guidString[64]{};
+            if (StringFromGUID2(id, guidString, ARRAYSIZE(guidString)) == 0)
+            {
+                return;
+            }
+
+            wil::unique_hkey root;
+            if (FAILED(wil::reg::open_unique_key_nothrow(
+                HKEY_CURRENT_USER,
+                L"Control Panel\\NotifyIconSettings",
+                root)))
+            {
+                return;
+            }
+
+            for (DWORD index = 0;; ++index)
+            {
+                wchar_t subKeyName[256]{};
+                DWORD cchSubKeyName = ARRAYSIZE(subKeyName);
+                if (RegEnumKeyExW(root.get(), index, subKeyName, &cchSubKeyName, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS)
+                {
+                    break;
+                }
+
+                wil::unique_hkey subKey;
+                if (FAILED(wil::reg::open_unique_key_nothrow(root.get(), subKeyName, subKey)))
+                {
+                    continue;
+                }
+
+                wil::unique_cotaskmem_string iconPath;
+                if (FAILED(wil::reg::get_value_string_nothrow(subKey.get(), L"IconPath", iconPath)))
+                {
+                    continue;
+                }
+
+                if (iconPath && _wcsicmp(guidString, iconPath.get()) == 0)
+                {
+                    key = std::move(subKey);
+                    return;
+                }
+            }
+        }
+    }
+
+    UINT HutaoNativeNotifyIcon::TaskbarCreatedMessage()
     {
         static const UINT message = RegisterWindowMessageW(L"TaskbarCreated");
         return message;
     }
-}
 
-HutaoNativeNotifyIcon::HutaoNativeNotifyIcon(PCWSTR iconPath)
-    : m_hWnd(nullptr)
-    , m_uCallbackMessage(WM_NOTIFYICON_CALLBACK)
-    , mIcon(nullptr)
-    , m_created(false)
-    , m_callback({ nullptr })
-    , m_userData(0)
-{
-    ZeroMemory(&m_notifyIcoData, sizeof(m_notifyIcoData));
-    m_notifyIcoData.cbSize = sizeof(m_notifyIcoData);
-
-    // 存储图标路径
-    if (iconPath != nullptr)
+    UINT HutaoNativeNotifyIcon::NotifyIconCallbackMessage()
     {
-        wcsncpy_s(m_iconPath, iconPath, _countof(m_iconPath) - 1);
-        m_iconPath[_countof(m_iconPath) - 1] = L'\0';
-    }
-    else
-    {
-        m_iconPath[0] = L'\0';
-    }
-}
-
-HutaoNativeNotifyIcon::~HutaoNativeNotifyIcon()
-{
-    Destroy();
-}
-
-ATOM HutaoNativeNotifyIcon::RegisterWindowClass()
-{
-    WNDCLASSEXW wc = { 0 };
-    wc.cbSize = sizeof(wc);
-    wc.lpfnWndProc = &HutaoNativeNotifyIcon::WndProc;
-    wc.hInstance = GetModuleHandle(nullptr);
-    wc.lpszClassName = WINDOW_CLASS_NAME;
-    wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
-    wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
-
-    return RegisterClassExW(&wc);
-}
-
-HWND HutaoNativeNotifyIcon::CreateMessageWindow()
-{
-    static ATOM classAtom = RegisterWindowClass();
-    if (classAtom == 0)
-    {
-        return nullptr;
+        return NOTIFY_ICON_CALLBACK_MESSAGE;
     }
 
-    HWND hWnd = CreateWindowExW(
-        0,
-        WINDOW_CLASS_NAME,
-        L"HutaoNativeNotifyIconMessageWindow",
-        WS_OVERLAPPED,
-        0, 0, 0, 0,
-        nullptr,
-        nullptr,
-        GetModuleHandle(nullptr),
-        this // 将this指针传递给窗口
-    );
-
-    return hWnd;
-}
-
-LRESULT CALLBACK HutaoNativeNotifyIcon::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
-{
-    if (message == WM_CREATE)
+    ATOM HutaoNativeNotifyIcon::EnsureWindowClass()
     {
-        CREATESTRUCT* pCreate = reinterpret_cast<CREATESTRUCT*>(lParam);
-        SetWindowLongPtrW(hWnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(pCreate->lpCreateParams));
-        return 0;
-    }
+        WNDCLASSW windowClass{};
+        windowClass.style = CS_DBLCLKS;
+        windowClass.lpfnWndProc = &HutaoNativeNotifyIcon::WindowProcedure;
+        windowClass.hInstance = nullptr;
+        windowClass.lpszClassName = WINDOW_CLASS_NAME;
 
-    HutaoNativeNotifyIcon* pThis = reinterpret_cast<HutaoNativeNotifyIcon*>(GetWindowLongPtrW(hWnd, GWLP_USERDATA));
-    if (pThis != nullptr)
-    {
-        if (message == GetTaskbarCreatedMessage() || message == pThis->m_uCallbackMessage)
+        const ATOM result = RegisterClassW(&windowClass);
+        if (!result && GetLastError() == ERROR_CLASS_ALREADY_EXISTS)
         {
-            pThis->HandleNotifyIconMessage(message, wParam, lParam);
-            return 0;
-        }
-    }
-
-    return DefWindowProcW(hWnd, message, wParam, lParam);
-}
-
-void HutaoNativeNotifyIcon::HandleNotifyIconMessage(UINT message, WPARAM wParam, LPARAM lParam)
-{
-    if (message == GetTaskbarCreatedMessage())
-    {
-        if (m_created)
-        {
-            Recreate(nullptr);
+            return 1;
         }
 
-        return;
+        return result;
     }
 
-    if (!m_callback.has_value())
+    HutaoNativeNotifyIcon::HutaoNativeNotifyIcon(PCWSTR iconPath, const GUID& id, HRESULT* result)
+        : m_id(id)
+        , m_iconPath(iconPath ? iconPath : L"")
     {
-        return;
-    }
+        *result = S_OK;
 
-    HutaoNativeNotifyIconCallbackKind kind;
-    RECT rect = { 0 };
-    POINT point = { 0 };
-
-    if (lParam == WM_RBUTTONUP)
-    {
-        kind = HutaoNativeNotifyIconCallbackKind::ContextMenu;
-    }
-    else if (lParam == WM_LBUTTONDOWN)
-    {
-        kind = HutaoNativeNotifyIconCallbackKind::LeftButtonDown;
-    }
-    else if (lParam == WM_LBUTTONDBLCLK)
-    {
-        kind = HutaoNativeNotifyIconCallbackKind::LeftButtonDoubleClick;
-    }
-    else
-    {
-        return;
-    }
-
-    UNREFERENCED_PARAMETER(wParam);
-
-    GetCursorPos(&point);
-
-    rect.left = point.x - 8;
-    rect.top = point.y - 8;
-    rect.right = point.x + 8;
-    rect.bottom = point.y + 8;
-
-    m_callback.value()(kind, rect, point, m_userData);
-}
-
-HRESULT __stdcall HutaoNativeNotifyIcon::Create(HutaoNativeNotifyIconCallback callback, GCHandle userData, PCWSTR tip)
-{
-    if (m_created)
-    {
-        return HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS);
-    }
-
-    m_callback = callback;
-    m_userData = userData;
-
-    // 创建消息窗口
-    m_hWnd = CreateMessageWindow();
-    if (m_hWnd == nullptr)
-    {
-        return HRESULT_FROM_WIN32(GetLastError());
-    }
-
-    if (m_iconPath[0] != L'\0')
-    {
-        mIcon = static_cast<HICON>(LoadImageW(
+        m_icon.reset(static_cast<HICON>(LoadImageW(
             nullptr,
-            m_iconPath,
+            m_iconPath.c_str(),
             IMAGE_ICON,
-            0, 0,
-            LR_LOADFROMFILE | LR_DEFAULTSIZE | LR_SHARED
-        ));
+            0,
+            0,
+            LR_LOADFROMFILE | LR_DEFAULTSIZE)));
 
-        if (mIcon == nullptr)
+        if (!m_icon)
         {
-            mIcon = static_cast<HICON>(LoadImageW(
-                GetModuleHandle(nullptr),
-                m_iconPath,
-                IMAGE_ICON,
-                0, 0,
-                LR_DEFAULTSIZE | LR_SHARED
-            ));
+            *result = HRESULT_FROM_WIN32(GetLastError());
+            return;
         }
+
+        InitializePromotionTracking(id, m_iconSettingsKey);
     }
 
-    m_notifyIcoData.hWnd = m_hWnd;
-    m_notifyIcoData.uFlags = NIF_MESSAGE | NIF_TIP;
-    m_notifyIcoData.uCallbackMessage = m_uCallbackMessage;
-
-    if (mIcon != nullptr)
+    HutaoNativeNotifyIcon::~HutaoNativeNotifyIcon()
     {
-        m_notifyIcoData.uFlags |= NIF_ICON;
-        m_notifyIcoData.hIcon = mIcon;
+        Destroy();
     }
 
-    if (tip != nullptr)
+    HRESULT HutaoNativeNotifyIcon::DeleteIcon(const GUID& id)
     {
-        wcsncpy_s(m_notifyIcoData.szTip, tip, _countof(m_notifyIcoData.szTip) - 1);
-        m_notifyIcoData.szTip[_countof(m_notifyIcoData.szTip) - 1] = L'\0';
+        NOTIFYICONDATAW data{};
+        data.cbSize = sizeof(data);
+        data.uFlags = NIF_GUID;
+        data.guidItem = id;
+
+        if (Shell_NotifyIconW(NIM_DELETE, &data))
+        {
+            return S_OK;
+        }
+
+        // Shell_NotifyIconW(NIM_DELETE) reports E_FAIL when the icon does not exist,
+        // and ERROR_TIMEOUT while the shell is shutting down.
+        const DWORD error = GetLastError();
+        if (error == ERROR_SUCCESS || error == ERROR_TIMEOUT || error == static_cast<DWORD>(E_FAIL))
+        {
+            return S_OK;
+        }
+
+        RETURN_WIN32_MSG(error, "Failed to delete notify icon.");
     }
 
-    if (!Shell_NotifyIconW(NIM_ADD, &m_notifyIcoData))
+    HRESULT HutaoNativeNotifyIcon::AddIcon(const GUID& id, HWND hWnd, HICON icon, PCWSTR tip)
     {
-        return HRESULT_FROM_WIN32(GetLastError());
-    }
+        NOTIFYICONDATAW data{};
+        data.cbSize = sizeof(data);
+        data.hWnd = hWnd;
+        data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_STATE | NIF_GUID;
+        data.uCallbackMessage = NotifyIconCallbackMessage();
+        data.hIcon = icon;
+        data.dwStateMask = NIS_HIDDEN;
+        data.guidItem = id;
+        if (tip)
+        {
+            wcscpy_s(data.szTip, tip);
+        }
 
-    m_created = true;
-    return S_OK;
-}
+        if (!Shell_NotifyIconW(NIM_ADD, &data))
+        {
+            RETURN_LAST_ERROR_MSG("Failed to add notify icon.");
+        }
 
-HRESULT __stdcall HutaoNativeNotifyIcon::Recreate(PCWSTR tip)
-{
-    if (!m_created)
-    {
-        return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
-    }
-
-    if (!Shell_NotifyIconW(NIM_DELETE, &m_notifyIcoData))
-    {
-        // Explorer may have already dropped the icon during a restart.
-        // Re-adding is still the important step here.
-    }
-
-    if (tip != nullptr)
-    {
-        wcsncpy_s(m_notifyIcoData.szTip, tip, _countof(m_notifyIcoData.szTip) - 1);
-        m_notifyIcoData.szTip[_countof(m_notifyIcoData.szTip) - 1] = L'\0';
-    }
-
-    if (!Shell_NotifyIconW(NIM_ADD, &m_notifyIcoData))
-    {
-        return HRESULT_FROM_WIN32(GetLastError());
-    }
-
-    return S_OK;
-}
-
-HRESULT __stdcall HutaoNativeNotifyIcon::Destroy()
-{
-    if (!m_created)
-    {
         return S_OK;
     }
 
-    if (!Shell_NotifyIconW(NIM_DELETE, &m_notifyIcoData))
+    HRESULT HutaoNativeNotifyIcon::SetVersion(const GUID& id)
     {
-        // 即使删除失败，我们也继续清理
+        NOTIFYICONDATAW data{};
+        data.cbSize = sizeof(data);
+        data.uFlags = NIF_GUID;
+        data.uVersion = NOTIFYICON_VERSION_4;
+        data.guidItem = id;
+
+        if (!Shell_NotifyIconW(NIM_SETVERSION, &data))
+        {
+            RETURN_LAST_ERROR_MSG("Failed to set notify icon version.");
+        }
+
+        return S_OK;
     }
 
-    if (m_hWnd != nullptr)
+    HRESULT __stdcall HutaoNativeNotifyIcon::Create(HutaoNativeNotifyIconCallback callback, GCHandle userData, PCWSTR tip)
     {
-        DestroyWindow(m_hWnd);
+        if (m_created)
+        {
+            return HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS);
+        }
+
+        if (!EnsureWindowClass())
+        {
+            RETURN_LAST_ERROR_MSG("Failed to register notify icon window class.");
+        }
+
+        m_windowClass = 1;
+        m_callback = callback;
+        m_userData = userData;
+
+        m_hWnd = CreateWindowExW(
+            0,
+            WINDOW_CLASS_NAME,
+            L"SnapHutaoNotifyIconMessageWindow",
+            0,
+            0,
+            0,
+            0,
+            0,
+            nullptr,
+            nullptr,
+            nullptr,
+            this);
+
+        if (!m_hWnd)
+        {
+            RETURN_LAST_ERROR_MSG("Failed to create notify icon message window.");
+        }
+
+        SetWindowLongPtrW(m_hWnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+
+        m_created = true;
+        RETURN_IF_FAILED(RecreateCore(tip));
+        return S_OK;
+    }
+
+    HRESULT __stdcall HutaoNativeNotifyIcon::Recreate(PCWSTR tip)
+    {
+        RETURN_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_FOUND), !m_created);
+        RETURN_IF_FAILED(RecreateCore(tip));
+        return S_OK;
+    }
+
+    HRESULT HutaoNativeNotifyIcon::RecreateCore(PCWSTR tip)
+    {
+        RETURN_IF_FAILED(DeleteIcon(m_id));
+        RETURN_IF_FAILED(AddIcon(m_id, m_hWnd, m_icon.get(), tip));
+        RETURN_IF_FAILED(SetVersion(m_id));
+        return S_OK;
+    }
+
+    HRESULT __stdcall HutaoNativeNotifyIcon::Destroy()
+    {
+        RETURN_IF_FAILED(DeleteIcon(m_id));
+
+        if (m_hWnd && IsWindow(m_hWnd) && !DestroyWindow(m_hWnd))
+        {
+            RETURN_LAST_ERROR_MSG("Failed to destroy notify icon message window.");
+        }
         m_hWnd = nullptr;
+
+        if (m_windowClass)
+        {
+            UnregisterClassW(WINDOW_CLASS_NAME, nullptr);
+            m_windowClass = 0;
+        }
+
+        m_created = false;
+        return S_OK;
     }
 
-    if (mIcon != nullptr)
+    void HutaoNativeNotifyIcon::OnNotifyIconMessage(WPARAM wParam, LPARAM lParam)
     {
-        DestroyIcon(mIcon);
-        mIcon = nullptr;
+        if (!m_callback)
+        {
+            return;
+        }
+
+        if (static_cast<UINT>(lParam) == WM_CONTEXTMENU)
+        {
+            RECT rect{};
+            POINT point{};
+            GetCursorPos(&point);
+            NOTIFYICONIDENTIFIER identifier{ sizeof(identifier), nullptr, 0, m_id };
+            if (FAILED(Shell_NotifyIconGetRect(&identifier, &rect)))
+            {
+                rect = { point.x - 8, point.y - 8, point.x + 8, point.y + 8 };
+            }
+
+            m_callback(HutaoNativeNotifyIconCallbackKind::ContextMenu, rect, point, m_userData);
+            return;
+        }
+
+        if (static_cast<UINT>(lParam) == WM_LBUTTONDOWN)
+        {
+            m_doubleClick = false;
+            m_lastPointPacked = static_cast<DWORD>(wParam);
+            SetTimer(m_hWnd, TIMER_ID, GetDoubleClickTime(), nullptr);
+            return;
+        }
+
+        if (static_cast<UINT>(lParam) == WM_LBUTTONDBLCLK)
+        {
+            m_doubleClick = true;
+            KillTimer(m_hWnd, TIMER_ID);
+
+            RECT rect{};
+            NOTIFYICONIDENTIFIER identifier{ sizeof(identifier), nullptr, 0, m_id };
+            if (FAILED(Shell_NotifyIconGetRect(&identifier, &rect)))
+            {
+                POINT point{};
+                GetCursorPos(&point);
+                rect = { point.x - 8, point.y - 8, point.x + 8, point.y + 8 };
+            }
+
+            POINT point{ static_cast<short>(LOWORD(m_lastPointPacked)), static_cast<short>(HIWORD(m_lastPointPacked)) };
+            m_callback(HutaoNativeNotifyIconCallbackKind::LeftButtonDoubleClick, rect, point, m_userData);
+        }
     }
 
-    m_created = false;
-    return S_OK;
-}
-
-HRESULT __stdcall HutaoNativeNotifyIcon::IsPromoted(BOOL* promoted)
-{
-    if (promoted == nullptr)
+    LRESULT CALLBACK HutaoNativeNotifyIcon::WindowProcedure(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
     {
-        return E_POINTER;
+        auto* self = reinterpret_cast<HutaoNativeNotifyIcon*>(GetWindowLongPtrW(hWnd, GWLP_USERDATA));
+
+        if (!self)
+        {
+            return DefWindowProcW(hWnd, message, wParam, lParam);
+        }
+
+        if (message == TaskbarCreatedMessage())
+        {
+            if (self->m_created && self->m_callback)
+            {
+                self->m_callback(HutaoNativeNotifyIconCallbackKind::TaskbarCreated, {}, {}, self->m_userData);
+            }
+
+            return DefWindowProcW(hWnd, message, wParam, lParam);
+        }
+
+        if (message == NotifyIconCallbackMessage())
+        {
+            self->OnNotifyIconMessage(wParam, lParam);
+            return DefWindowProcW(hWnd, message, wParam, lParam);
+        }
+
+        if (message == WM_TIMER && wParam == TIMER_ID)
+        {
+            KillTimer(hWnd, TIMER_ID);
+            if (!self->m_doubleClick && self->m_callback)
+            {
+                RECT rect{};
+                NOTIFYICONIDENTIFIER identifier{ sizeof(identifier), nullptr, 0, self->m_id };
+                if (FAILED(Shell_NotifyIconGetRect(&identifier, &rect)))
+                {
+                    POINT point{};
+                    GetCursorPos(&point);
+                    rect = { point.x - 8, point.y - 8, point.x + 8, point.y + 8 };
+                }
+
+                POINT point{ static_cast<short>(LOWORD(self->m_lastPointPacked)), static_cast<short>(HIWORD(self->m_lastPointPacked)) };
+                self->m_callback(HutaoNativeNotifyIconCallbackKind::LeftButtonDown, rect, point, self->m_userData);
+            }
+
+            return 0;
+        }
+
+        return DefWindowProcW(hWnd, message, wParam, lParam);
     }
 
-    // 简单实现：总是返回FALSE
-    // 实际实现应该检查通知图标是否被提升（例如，在Windows 11中）
-    *promoted = FALSE;
-    return S_OK;
+    HRESULT __stdcall HutaoNativeNotifyIcon::IsPromoted(BOOL* promoted)
+    {
+        RETURN_HR_IF_NULL_MSG(E_POINTER, promoted, "The argument 'promoted' must not be null.");
+        *promoted = FALSE;
+
+        if (m_iconSettingsKey)
+        {
+            DWORD value = 0;
+            DWORD size = sizeof(value);
+            const LONG result = RegGetValueW(
+                m_iconSettingsKey.get(),
+                nullptr,
+                L"IsPromoted",
+                RRF_RT_REG_DWORD,
+                nullptr,
+                &value,
+                &size);
+
+            if (result == ERROR_SUCCESS)
+            {
+                *promoted = value ? TRUE : FALSE;
+                return S_OK;
+            }
+
+            if (result == ERROR_FILE_NOT_FOUND)
+            {
+                return S_OK;
+            }
+
+            RETURN_WIN32_MSG(result, "Failed to get the IsPromoted registry value.");
+        }
+
+        NOTIFYICONIDENTIFIER identifier{ sizeof(identifier), nullptr, 0, m_id };
+        RECT iconRect{};
+        const HRESULT rectResult = Shell_NotifyIconGetRect(&identifier, &iconRect);
+        if (rectResult == E_FAIL)
+        {
+            return S_OK;
+        }
+        RETURN_IF_FAILED_MSG(rectResult, "Failed to get icon rect.");
+
+        try
+        {
+            if (winrt::Windows::Foundation::Metadata::ApiInformation::IsTypePresent(L"Microsoft.UI.Windowing.DisplayArea"))
+            {
+                const auto displayArea = winrt::Microsoft::UI::Windowing::DisplayArea::Primary();
+                const auto workArea = displayArea.WorkArea();
+                const RECT displayRect{ workArea.X, workArea.Y, workArea.X + workArea.Width, workArea.Y + workArea.Height };
+                RECT intersection{};
+                *promoted = IntersectRect(&intersection, &displayRect, &iconRect) ? TRUE : FALSE;
+                return S_OK;
+            }
+        }
+        catch (const winrt::hresult_error& error)
+        {
+            return error.code();
+        }
+
+        const HWND tray = FindWindowW(L"Shell_TrayWnd", nullptr);
+        RETURN_LAST_ERROR_IF_MSG(!tray, "Failed to find window: 'Shell_TrayWnd'.");
+
+        const HWND notify = FindWindowExW(tray, nullptr, L"TrayNotifyWnd", nullptr);
+        RETURN_LAST_ERROR_IF_MSG(!notify, "Failed to find window: 'TrayNotifyWnd'.");
+
+        const HWND button = FindWindowExW(notify, nullptr, L"Button", nullptr);
+        if (!button)
+        {
+            const DWORD error = GetLastError();
+            if (error)
+            {
+                RETURN_WIN32_MSG(error, "Failed to find window: 'Button'.");
+            }
+
+            *promoted = TRUE;
+            return S_OK;
+        }
+
+        RECT buttonRect{};
+        RETURN_LAST_ERROR_IF_MSG(!GetWindowRect(button, &buttonRect), "Failed to get window rect.");
+        *promoted = EqualRect(&buttonRect, &iconRect) ? FALSE : TRUE;
+        return S_OK;
+    }
 }

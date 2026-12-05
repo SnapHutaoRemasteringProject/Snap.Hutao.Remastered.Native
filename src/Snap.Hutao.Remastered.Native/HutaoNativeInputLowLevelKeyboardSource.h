@@ -1,16 +1,23 @@
 ﻿#pragma once
 
-#include "IHutaoNativeInputLowLevelKeyboardSource.h"
-#include "CustomImplements.h"
-#include <Windows.h>
+#include "pch.h"
 
-class HutaoNativeInputLowLevelKeyboardSource : public hutao::CustomImplements<HutaoNativeInputLowLevelKeyboardSource, IHutaoNativeInputLowLevelKeyboardSource>
+namespace hutao
 {
-public:
-    HutaoNativeInputLowLevelKeyboardSource() = default;
-    ~HutaoNativeInputLowLevelKeyboardSource() = default;
+    class HutaoNativeInputLowLevelKeyboardSource : public Microsoft::WRL::RuntimeClass<
+        Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
+        IAgileObject,
+        IHutaoNativeInputLowLevelKeyboardSource>
+    {
+    public:
+        HRESULT __stdcall Attach(HutaoNativeInputLowLevelKeyboardSourceCallback callback) override;
+        HRESULT __stdcall Detach(HutaoNativeInputLowLevelKeyboardSourceCallback callback) override;
 
-    // IHutaoNativeInputLowLevelKeyboardSource methods
-    HRESULT __stdcall Attach(intptr_t callback) noexcept;
-    HRESULT __stdcall Detach(intptr_t callback) noexcept;
-};
+    private:
+        static LRESULT CALLBACK LowLevelKeyboardProc(int code, WPARAM wParam, LPARAM lParam);
+
+        static wil::critical_section s_lock;
+        static HHOOK s_hook;
+        static std::vector<HutaoNativeInputLowLevelKeyboardSourceCallback> s_callbacks;
+    };
+}

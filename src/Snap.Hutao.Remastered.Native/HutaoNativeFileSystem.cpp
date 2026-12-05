@@ -1,695 +1,457 @@
-﻿#include "pch.h"
+#include "pch.h"
 #include "HutaoNativeFileSystem.h"
-#include "IHutaoString.h"
 #include "HutaoString.h"
-#include <ShlObj.h>
-#include <shellapi.h>
-#include <comdef.h>
-#include <propvarutil.h>
-#include <propsys.h>
 
-// PKEY_AppUserModel_ID: {9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}, 5
-static const PROPERTYKEY PKEY_AppUserModel_ID_Hutao =
-    {{0x9F4C2855, 0x9F79, 0x4B39, {0xA8, 0xD0, 0xE1, 0xD4, 0x2D, 0xE1, 0xD5, 0xF3}}, 5};
+#include <propkey.h>
 
-HRESULT HutaoNativeFileSystem::PerformFileOperation(UINT operation, PCWSTR source, PCWSTR destination, long flags)
+#pragma comment(lib, "propsys.lib")
+
+namespace hutao
 {
-    AssertNonNullAndReturn(source);
-
-    SHFILEOPSTRUCTW fileOp = { 0 };
-    fileOp.wFunc = operation;
-
-    size_t sourceLen = wcslen(source);
-    std::vector<wchar_t> sourceBuffer(sourceLen + 2);
-    wmemcpy(sourceBuffer.data(), source, sourceLen);
-    sourceBuffer[sourceLen] = L'\0';
-    sourceBuffer[sourceLen + 1] = L'\0';
-    fileOp.pFrom = sourceBuffer.data();
-
-    // Destination may be nullptr for delete operations
-    if (destination != nullptr)
+    namespace
     {
-        size_t destLen = wcslen(destination);
-        std::vector<wchar_t> destBuffer(destLen + 2);
-        wmemcpy(destBuffer.data(), destination, destLen);
-        destBuffer[destLen] = L'\0';
-        destBuffer[destLen + 1] = L'\0';
-        fileOp.pTo = destBuffer.data();
-    }
+        // FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR, matching the original default behaviour.
+        constexpr DWORD DEFAULT_FILE_OPERATION_FLAGS = 0x240;
 
-    fileOp.fFlags = static_cast<FILEOP_FLAGS>(flags);
-    fileOp.hwnd = nullptr;
-    fileOp.hNameMappings = nullptr;
-    fileOp.lpszProgressTitle = nullptr;
-
-    // Execute the operation
-    int result = SHFileOperationW(&fileOp);
-
-    if (result != 0)
-    {
-        ThrowForHR(HRESULT_FROM_WIN32(result), "File operation failed");
-        return HRESULT_FROM_WIN32(result);
-    }
-
-    // Check if operation was cancelled
-    if (fileOp.fAnyOperationsAborted)
-    {
-        ThrowForHR(HRESULT_FROM_WIN32(ERROR_CANCELLED), "File operation was cancelled");
-        return HRESULT_FROM_WIN32(ERROR_CANCELLED);
-    }
-
-    return S_OK;
-}
-
-HRESULT HutaoNativeFileSystem::CreateHutaoStringFromWideString(PCWSTR wideString, IHutaoString** ppString)
-{
-    AssertNonNullAndReturn(ppString);
-
-    if (wideString == nullptr)
-    {
-        *ppString = nullptr;
-        return S_OK;
-    }
-
-    hutao::com_ptr<IHutaoString> stringObj = hutao::make_com_ptr<HutaoString>(wideString);
-    *ppString = stringObj.detach();
-
-    return S_OK;
-}
-
-HRESULT __stdcall HutaoNativeFileSystem::RenameItem(PCWSTR filePath, PCWSTR newName) noexcept
-{
-    AssertNonNullAndReturn(filePath);
-    AssertNonNullAndReturn(newName);
-
-    // For rename, we need to construct the new path
-    HutaoString filePathStr(filePath);
-    int lastSlashBack = filePathStr.LastIndexOf(L'\\');
-    int lastSlashForward = filePathStr.LastIndexOf(L'/');
-    int lastSlash = (lastSlashBack > lastSlashForward) ? lastSlashBack : lastSlashForward;
-    if (lastSlash == -1)
-    {
-        ThrowForHR(E_INVALIDARG, "Invalid file path for rename operation");
-        return E_INVALIDARG;
-    }
-
-    HutaoString newPath = filePathStr.Substring(0, lastSlash + 1) + newName;
-
-    return PerformFileOperation(FO_RENAME, filePath, newPath.Data(), 0);
-}
-
-HRESULT __stdcall HutaoNativeFileSystem::RenameItemWithOptions(PCWSTR filePath, PCWSTR newName, long flags) noexcept
-{
-    AssertNonNullAndReturn(filePath);
-    AssertNonNullAndReturn(newName);
-
-    HutaoString filePathStr(filePath);
-    int lastSlashBack = filePathStr.LastIndexOf(L'\\');
-    int lastSlashForward = filePathStr.LastIndexOf(L'/');
-    int lastSlash = (lastSlashBack > lastSlashForward) ? lastSlashBack : lastSlashForward;
-    if (lastSlash == -1)
-    {
-        ThrowForHR(E_INVALIDARG, "Invalid file path for rename operation");
-        return E_INVALIDARG;
-    }
-
-    HutaoString newPath = filePathStr.Substring(0, lastSlash + 1) + newName;
-
-    return PerformFileOperation(FO_RENAME, filePath, newPath.Data(), flags);
-}
-
-HRESULT __stdcall HutaoNativeFileSystem::MoveItem(PCWSTR oldPath, PCWSTR newFolder) noexcept
-{
-    AssertNonNullAndReturn(oldPath);
-    AssertNonNullAndReturn(newFolder);
-
-    return PerformFileOperation(FO_MOVE, oldPath, newFolder, 0);
-}
-
-HRESULT __stdcall HutaoNativeFileSystem::MoveItemWithOptions(PCWSTR oldPath, PCWSTR newFolder, long flags) noexcept
-{
-    AssertNonNullAndReturn(oldPath);
-    AssertNonNullAndReturn(newFolder);
-
-    return PerformFileOperation(FO_MOVE, oldPath, newFolder, flags);
-}
-
-HRESULT __stdcall HutaoNativeFileSystem::MoveItemWithName(PCWSTR oldPath, PCWSTR newFolder, PCWSTR name) noexcept
-{
-    AssertNonNullAndReturn(oldPath);
-    AssertNonNullAndReturn(newFolder);
-    AssertNonNullAndReturn(name);
-
-    // Construct new path with new name
-    HutaoString newPath = HutaoString(newFolder);
-    if (!newPath.IsEmpty() && newPath[newPath.Length() - 1] != L'\\' && newPath[newPath.Length() - 1] != L'/')
-    {
-        newPath += L"\\";
-    }
-    newPath += name;
-
-    return PerformFileOperation(FO_MOVE, oldPath, newPath.Data(), 0);
-}
-
-HRESULT __stdcall HutaoNativeFileSystem::MoveItemWithNameAndOptions(PCWSTR oldPath, PCWSTR newFolder, PCWSTR name, long flags) noexcept
-{
-    AssertNonNullAndReturn(oldPath);
-    AssertNonNullAndReturn(newFolder);
-    AssertNonNullAndReturn(name);
-
-    HutaoString newPath = HutaoString(newFolder);
-    if (!newPath.IsEmpty() && newPath[newPath.Length() - 1] != L'\\' && newPath[newPath.Length() - 1] != L'/')
-    {
-        newPath += L"\\";
-    }
-    newPath += name;
-
-    return PerformFileOperation(FO_MOVE, oldPath, newPath.Data(), flags);
-}
-
-HRESULT __stdcall HutaoNativeFileSystem::CopyItem(PCWSTR oldPath, PCWSTR newFolder) noexcept
-{
-    AssertNonNullAndReturn(oldPath);
-    AssertNonNullAndReturn(newFolder);
-
-    return PerformFileOperation(FO_COPY, oldPath, newFolder, 0);
-}
-
-HRESULT __stdcall HutaoNativeFileSystem::CopyItemWithOptions(PCWSTR oldPath, PCWSTR newFolder, long flags) noexcept
-{
-    AssertNonNullAndReturn(oldPath);
-    AssertNonNullAndReturn(newFolder);
-
-    return PerformFileOperation(FO_COPY, oldPath, newFolder, flags);
-}
-
-HRESULT __stdcall HutaoNativeFileSystem::CopyItemWithName(PCWSTR oldPath, PCWSTR newFolder, PCWSTR name) noexcept
-{
-    AssertNonNullAndReturn(oldPath);
-    AssertNonNullAndReturn(newFolder);
-    AssertNonNullAndReturn(name);
-
-    HutaoString newPath = HutaoString(newFolder);
-    if (!newPath.IsEmpty() && newPath[newPath.Length() - 1] != L'\\' && newPath[newPath.Length() - 1] != L'/')
-    {
-        newPath += L"\\";
-    }
-    newPath += name;
-
-    return PerformFileOperation(FO_COPY, oldPath, newPath.Data(), 0);
-}
-
-HRESULT __stdcall HutaoNativeFileSystem::CopyItemWithNameAndOptions(PCWSTR oldPath, PCWSTR newFolder, PCWSTR name, long flags) noexcept
-{
-    AssertNonNullAndReturn(oldPath);
-    AssertNonNullAndReturn(newFolder);
-    AssertNonNullAndReturn(name);
-
-    HutaoString newPath = HutaoString(newFolder);
-    if (!newPath.IsEmpty() && newPath[newPath.Length() - 1] != L'\\' && newPath[newPath.Length() - 1] != L'/')
-    {
-        newPath += L"\\";
-    }
-    newPath += name;
-
-    return PerformFileOperation(FO_COPY, oldPath, newPath.Data(), flags);
-}
-
-HRESULT __stdcall HutaoNativeFileSystem::DeleteItem(PCWSTR filePath) noexcept
-{
-    AssertNonNullAndReturn(filePath);
-
-    return PerformFileOperation(FO_DELETE, filePath, nullptr, 0);
-}
-
-HRESULT __stdcall HutaoNativeFileSystem::DeleteItemWithOptions(PCWSTR filePath, long flags) noexcept
-{
-    AssertNonNullAndReturn(filePath);
-
-    return PerformFileOperation(FO_DELETE, filePath, nullptr, flags);
-}
-
-// IHutaoNativeFileSystem2 methods
-HRESULT __stdcall HutaoNativeFileSystem::CreateLink(PCWSTR fileLocation, PCWSTR arguments, PCWSTR iconLocation, PCWSTR fileName) noexcept
-{
-    AssertNonNullAndReturn(fileLocation);
-    AssertNonNullAndReturn(fileName);
-
-    // Create IShellLink object
-    IShellLinkW* pShellLink = nullptr;
-    HRESULT hr = CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&pShellLink));
-    hutao::com_ptr<IShellLinkW> shellLink(pShellLink);
-    if (FAILED(hr))
-    {
-        ThrowForHR(hr, "CoCreateInstance for IShellLink failed");
-        return hr;
-    }
-
-    // Set path
-    hr = shellLink->SetPath(fileLocation);
-    if (FAILED(hr))
-    {
-        ThrowForHR(hr, "IShellLink::SetPath failed");
-        return hr;
-    }
-
-    // Set arguments if provided
-    if (arguments != nullptr && wcslen(arguments) > 0)
-    {
-        hr = shellLink->SetArguments(arguments);
-        if (FAILED(hr))
+        HRESULT CreateShellItem(PCWSTR path, wil::com_ptr<IShellItem>& item)
         {
-            ThrowForHR(hr, "IShellLink::SetArguments failed");
-            return hr;
+            item.reset();
+            return SHCreateItemFromParsingName(path, nullptr, IID_PPV_ARGS(item.put()));
         }
-    }
 
-    // Set icon location if provided
-    if (iconLocation != nullptr && wcslen(iconLocation) > 0)
-    {
-        hr = shellLink->SetIconLocation(iconLocation, 0);
-        if (FAILED(hr))
+        HRESULT SetFileName(IFileDialog* dialog, PCWSTR name)
         {
-            ThrowForHR(hr, "IShellLink::SetIconLocation failed");
-            return hr;
-        }
-    }
-
-    // Get IPersistFile interface
-    IPersistFile* pPersistFile = nullptr;
-    hr = shellLink->QueryInterface(IID_PPV_ARGS(&pPersistFile));
-    if (FAILED(hr))
-    {
-        ThrowForHR(hr, "QueryInterface for IPersistFile failed");
-        return hr;
-    }
-    hutao::com_ptr<IPersistFile> persistFile(pPersistFile);
-
-    // Save the link
-    hr = persistFile->Save(fileName, TRUE);
-    if (FAILED(hr))
-    {
-        ThrowForHR(hr, "IPersistFile::Save failed");
-        return hr;
-    }
-
-    return S_OK;
-}
-
-// IHutaoNativeFileSystem3 methods
-HRESULT __stdcall HutaoNativeFileSystem::PickFile(HWND hwnd, PCWSTR title, PCWSTR defaultFileName, PCWSTR fileFilterName, PCWSTR fileFilterType, BOOL* picked, IHutaoString** path) noexcept
-{
-    AssertNonNullAndReturn(picked);
-    AssertNonNullAndReturn(path);
-
-    *picked = FALSE;
-    *path = new HutaoString();
-
-    // Prepare OPENFILENAMEW structure
-    OPENFILENAMEW ofn = { 0 };
-    wchar_t fileBuffer[MAX_PATH] = { 0 };
-
-    if (defaultFileName != nullptr)
-    {
-        wcsncpy_s(fileBuffer, defaultFileName, _TRUNCATE);
-    }
-
-    ofn.lStructSize = sizeof(ofn);
-    ofn.hwndOwner = hwnd;
-    ofn.lpstrFile = fileBuffer;
-    ofn.nMaxFile = MAX_PATH;
-
-    if (title != nullptr)
-    {
-        ofn.lpstrTitle = title;
-    }
-
-    // Prepare filter string
-    HutaoString filterStr;
-    if (fileFilterName != nullptr && fileFilterType != nullptr)
-    {
-        // 构建过滤器字符串：名称 + null + 类型 + null
-        filterStr = HutaoString(fileFilterName);
-        filterStr.Append(L"\0", 1);
-        filterStr.Append(fileFilterType);
-        filterStr.Append(L"\0", 1);
-        ofn.lpstrFilter = filterStr.Data();
-    }
-    else
-    {
-        ofn.lpstrFilter = L"All Files\0*.*\0";
-    }
-
-    ofn.nFilterIndex = 1;
-    ofn.Flags = OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
-
-    // Show open file dialog
-    if (GetOpenFileNameW(&ofn))
-    {
-        *picked = TRUE;
-        IHutaoString* pString = nullptr;
-        HRESULT hr = CreateHutaoStringFromWideString(fileBuffer, &pString);
-        if (SUCCEEDED(hr))
-        {
-            (*path)->Release();
-            *path = pString;
-        }
-        else
-        {
-            ThrowForHR(hr, "CreateHutaoStringFromWideString failed in PickFile");
-        }
-        return hr;
-    }
-
-    // Check for cancellation
-    DWORD error = CommDlgExtendedError();
-    if (error == 0)
-    {
-        // User cancelled
-        return S_OK;
-    }
-
-    HRESULT hrErr = HRESULT_FROM_WIN32(error);
-    ThrowForHR(hrErr, "GetOpenFileNameW failed");
-    return hrErr;
-}
-
-HRESULT __stdcall HutaoNativeFileSystem::SaveFile(HWND hwnd, PCWSTR title, PCWSTR defaultFileName, PCWSTR fileFilterName, PCWSTR fileFilterType, BOOL* picked, IHutaoString** path) noexcept
-{
-    AssertNonNullAndReturn(picked);
-    AssertNonNullAndReturn(path);
-
-    *picked = FALSE;
-    *path = new HutaoString();
-
-    // Prepare OPENFILENAMEW structure
-    OPENFILENAMEW ofn = { 0 };
-    wchar_t fileBuffer[MAX_PATH] = { 0 };
-
-    if (defaultFileName != nullptr)
-    {
-        wcsncpy_s(fileBuffer, defaultFileName, _TRUNCATE);
-    }
-
-    ofn.lStructSize = sizeof(ofn);
-    ofn.hwndOwner = hwnd;
-    ofn.lpstrFile = fileBuffer;
-    ofn.nMaxFile = MAX_PATH;
-
-    if (title != nullptr)
-    {
-        ofn.lpstrTitle = title;
-    }
-
-    // Prepare filter string
-    HutaoString filterStr;
-    if (fileFilterName != nullptr && fileFilterType != nullptr)
-    {
-        // 构建过滤器字符串：名称 + null + 类型 + null
-        filterStr = HutaoString(fileFilterName);
-        filterStr.Append(L"\0", 1);
-        filterStr.Append(fileFilterType);
-        filterStr.Append(L"\0", 1);
-        ofn.lpstrFilter = filterStr.Data();
-    }
-    else
-    {
-        ofn.lpstrFilter = L"All Files\0*.*\0";
-    }
-
-    ofn.nFilterIndex = 1;
-    ofn.Flags = OFN_PATHMUSTEXIST | OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR;
-
-    // Show save file dialog
-    if (GetSaveFileNameW(&ofn))
-    {
-        *picked = TRUE;
-        IHutaoString* pString = nullptr;
-        HRESULT hr = CreateHutaoStringFromWideString(fileBuffer, &pString);
-        if (SUCCEEDED(hr))
-        {
-            (*path)->Release();
-            *path = pString;
-        }
-        else
-        {
-            ThrowForHR(hr, "CreateHutaoStringFromWideString failed in SaveFile");
-        }
-        return hr;
-    }
-
-    // Check for cancellation
-    DWORD error = CommDlgExtendedError();
-    if (error == 0)
-    {
-        // User cancelled
-        return S_OK;
-    }
-
-    HRESULT hrErr = HRESULT_FROM_WIN32(error);
-    ThrowForHR(hrErr, "GetSaveFileNameW failed");
-    return hrErr;
-}
-
-HRESULT __stdcall HutaoNativeFileSystem::PickFolder(HWND hwnd, PCWSTR title, BOOL* picked, IHutaoString** path) noexcept
-{
-    AssertNonNullAndReturn(picked);
-    AssertNonNullAndReturn(path);
-
-    *picked = FALSE;
-    *path = new HutaoString();
-
-    IFileOpenDialog* pFileDialog = nullptr;
-    HRESULT hr = CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
-                                  IID_IFileOpenDialog, reinterpret_cast<void**>(&pFileDialog));
-    if (FAILED(hr))
-    {
-        LogForHR(hr);
-        return hr;
-    }
-
-    DWORD dwOptions;
-    hr = pFileDialog->GetOptions(&dwOptions);
-    if (SUCCEEDED(hr))
-    {
-        hr = pFileDialog->SetOptions(dwOptions | FOS_PICKFOLDERS);
-    }
-
-    if (SUCCEEDED(hr) && title != nullptr)
-    {
-        pFileDialog->SetTitle(title);
-    }
-
-    if (SUCCEEDED(hr))
-    {
-        hr = pFileDialog->Show(hwnd);
-        if (SUCCEEDED(hr))
-        {
-            IShellItem* pItem = nullptr;
-            hr = pFileDialog->GetResult(&pItem);
-            if (SUCCEEDED(hr))
+            if (name && *name)
             {
-                wchar_t* folderPath = nullptr;
-                hr = pItem->GetDisplayName(SIGDN_FILESYSPATH, &folderPath);
-                if (FAILED(hr))
-                {
-                    LogForHR(hr);
-                    hr = pItem->GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING, &folderPath);
-                }
-                if (SUCCEEDED(hr))
-                {
-                    *picked = TRUE;
-                    IHutaoString* pString = nullptr;
-                    hr = CreateHutaoStringFromWideString(folderPath, &pString);
-                    if (SUCCEEDED(hr))
-                    {
-                        (*path)->Release();
-                        *path = pString;
-                    }
-                    CoTaskMemFree(folderPath);
-                }
-                pItem->Release();
+                RETURN_IF_FAILED_MSG(dialog->SetFileName(name), "Failed to set the file name.");
             }
+
+            return S_OK;
         }
-        else if (hr == HRESULT_FROM_WIN32(ERROR_CANCELLED))
+    }
+
+    HRESULT HutaoNativeFileSystem::RenameItemCore(PCWSTR filePath, PCWSTR newName, long flags)
+    {
+        RETURN_HR_IF_NULL_MSG(E_POINTER, filePath, "The argument 'filePath' must not be null.");
+        RETURN_HR_IF_NULL_MSG(E_POINTER, newName, "The argument 'newName' must not be null.");
+
+        wil::com_ptr<IFileOperation> operation;
+        RETURN_IF_FAILED_MSG(
+            CoCreateInstance(CLSID_FileOperation, nullptr, CLSCTX_ALL, IID_PPV_ARGS(operation.put())),
+            "Failed to create FileOperation.");
+
+        RETURN_IF_FAILED_MSG(operation->SetOperationFlags(static_cast<DWORD>(flags)), "Invalid options.");
+
+        wil::com_ptr<IShellItem> item;
+        RETURN_IF_FAILED_MSG(CreateShellItem(filePath, item), "Failed to create ShellItem.");
+
+        RETURN_IF_FAILED_MSG(operation->RenameItem(item.get(), newName, nullptr), "Rename operation is invalid.");
+        RETURN_IF_FAILED_MSG(operation->PerformOperations(), "Failed to perform operation.");
+        return S_OK;
+    }
+
+    HRESULT HutaoNativeFileSystem::MoveItemCore(PCWSTR oldPath, PCWSTR newFolder, PCWSTR name, long flags)
+    {
+        RETURN_HR_IF_NULL_MSG(E_POINTER, oldPath, "The argument 'oldPath' must not be null.");
+        RETURN_HR_IF_NULL_MSG(E_POINTER, newFolder, "The argument 'newFolder' must not be null.");
+
+        wil::com_ptr<IFileOperation> operation;
+        RETURN_IF_FAILED_MSG(
+            CoCreateInstance(CLSID_FileOperation, nullptr, CLSCTX_ALL, IID_PPV_ARGS(operation.put())),
+            "Failed to create FileOperation.");
+
+        RETURN_IF_FAILED_MSG(operation->SetOperationFlags(static_cast<DWORD>(flags)), "Invalid options.");
+
+        wil::com_ptr<IShellItem> source;
+        RETURN_IF_FAILED_MSG(CreateShellItem(oldPath, source), "Failed to create the source ShellItem.");
+
+        wil::com_ptr<IShellItem> destination;
+        RETURN_IF_FAILED_MSG(CreateShellItem(newFolder, destination), "Failed to create the destination ShellItem.");
+
+        RETURN_IF_FAILED_MSG(operation->MoveItem(source.get(), destination.get(), name, nullptr), "Move operation is invalid.");
+        RETURN_IF_FAILED_MSG(operation->PerformOperations(), "Failed to perform operation.");
+        return S_OK;
+    }
+
+    HRESULT HutaoNativeFileSystem::CopyItemCore(PCWSTR oldPath, PCWSTR newFolder, PCWSTR name, long flags)
+    {
+        RETURN_HR_IF_NULL_MSG(E_POINTER, oldPath, "The argument 'oldPath' must not be null.");
+        RETURN_HR_IF_NULL_MSG(E_POINTER, newFolder, "The argument 'newFolder' must not be null.");
+
+        wil::com_ptr<IFileOperation> operation;
+        RETURN_IF_FAILED_MSG(
+            CoCreateInstance(CLSID_FileOperation, nullptr, CLSCTX_ALL, IID_PPV_ARGS(operation.put())),
+            "Failed to create FileOperation.");
+
+        RETURN_IF_FAILED_MSG(operation->SetOperationFlags(static_cast<DWORD>(flags)), "Invalid options.");
+
+        wil::com_ptr<IShellItem> source;
+        RETURN_IF_FAILED_MSG(CreateShellItem(oldPath, source), "Failed to create the source ShellItem.");
+
+        wil::com_ptr<IShellItem> destination;
+        RETURN_IF_FAILED_MSG(CreateShellItem(newFolder, destination), "Failed to create the destination ShellItem.");
+
+        RETURN_IF_FAILED_MSG(operation->CopyItem(source.get(), destination.get(), name, nullptr), "Copy operation is invalid.");
+        RETURN_IF_FAILED_MSG(operation->PerformOperations(), "Failed to perform operation.");
+        return S_OK;
+    }
+
+    HRESULT HutaoNativeFileSystem::DeleteItemCore(PCWSTR filePath, long flags)
+    {
+        RETURN_HR_IF_NULL_MSG(E_POINTER, filePath, "The argument 'filePath' must not be null.");
+
+        wil::com_ptr<IFileOperation> operation;
+        RETURN_IF_FAILED_MSG(
+            CoCreateInstance(CLSID_FileOperation, nullptr, CLSCTX_ALL, IID_PPV_ARGS(operation.put())),
+            "Failed to create FileOperation.");
+
+        RETURN_IF_FAILED_MSG(operation->SetOperationFlags(static_cast<DWORD>(flags)), "Invalid options.");
+
+        wil::com_ptr<IShellItem> item;
+        RETURN_IF_FAILED_MSG(CreateShellItem(filePath, item), "Failed to create ShellItem.");
+
+        RETURN_IF_FAILED_MSG(operation->DeleteItem(item.get(), nullptr), "Delete operation is invalid.");
+        RETURN_IF_FAILED_MSG(operation->PerformOperations(), "Failed to perform operation.");
+        return S_OK;
+    }
+
+    HRESULT __stdcall HutaoNativeFileSystem::RenameItem(PCWSTR filePath, PCWSTR newName)
+    {
+        return RenameItemCore(filePath, newName, DEFAULT_FILE_OPERATION_FLAGS);
+    }
+
+    HRESULT __stdcall HutaoNativeFileSystem::RenameItemWithOptions(PCWSTR filePath, PCWSTR newName, long flags)
+    {
+        return RenameItemCore(filePath, newName, flags);
+    }
+
+    HRESULT __stdcall HutaoNativeFileSystem::MoveItem(PCWSTR oldPath, PCWSTR newFolder)
+    {
+        return MoveItemCore(oldPath, newFolder, nullptr, DEFAULT_FILE_OPERATION_FLAGS);
+    }
+
+    HRESULT __stdcall HutaoNativeFileSystem::MoveItemWithOptions(PCWSTR oldPath, PCWSTR newFolder, long flags)
+    {
+        return MoveItemCore(oldPath, newFolder, nullptr, flags);
+    }
+
+    HRESULT __stdcall HutaoNativeFileSystem::MoveItemWithName(PCWSTR oldPath, PCWSTR newFolder, PCWSTR name)
+    {
+        return MoveItemCore(oldPath, newFolder, name, DEFAULT_FILE_OPERATION_FLAGS);
+    }
+
+    HRESULT __stdcall HutaoNativeFileSystem::MoveItemWithNameAndOptions(PCWSTR oldPath, PCWSTR newFolder, PCWSTR name, long flags)
+    {
+        return MoveItemCore(oldPath, newFolder, name, flags);
+    }
+
+    HRESULT __stdcall HutaoNativeFileSystem::CopyItem(PCWSTR oldPath, PCWSTR newFolder)
+    {
+        return CopyItemCore(oldPath, newFolder, nullptr, DEFAULT_FILE_OPERATION_FLAGS);
+    }
+
+    HRESULT __stdcall HutaoNativeFileSystem::CopyItemWithOptions(PCWSTR oldPath, PCWSTR newFolder, long flags)
+    {
+        return CopyItemCore(oldPath, newFolder, nullptr, flags);
+    }
+
+    HRESULT __stdcall HutaoNativeFileSystem::CopyItemWithName(PCWSTR oldPath, PCWSTR newFolder, PCWSTR name)
+    {
+        return CopyItemCore(oldPath, newFolder, name, DEFAULT_FILE_OPERATION_FLAGS);
+    }
+
+    HRESULT __stdcall HutaoNativeFileSystem::CopyItemWithNameAndOptions(PCWSTR oldPath, PCWSTR newFolder, PCWSTR name, long flags)
+    {
+        return CopyItemCore(oldPath, newFolder, name, flags);
+    }
+
+    HRESULT __stdcall HutaoNativeFileSystem::DeleteItem(PCWSTR filePath)
+    {
+        return DeleteItemCore(filePath, DEFAULT_FILE_OPERATION_FLAGS);
+    }
+
+    HRESULT __stdcall HutaoNativeFileSystem::DeleteItemWithOptions(PCWSTR filePath, long flags)
+    {
+        return DeleteItemCore(filePath, flags);
+    }
+
+    HRESULT HutaoNativeFileSystem::CreateLinkCore(
+        PCWSTR fileLocation,
+        PCWSTR arguments,
+        PCWSTR iconLocation,
+        PCWSTR fileName,
+        PCWSTR appUserModelId)
+    {
+        RETURN_HR_IF_NULL_MSG(E_POINTER, fileLocation, "The argument 'fileLocation' must not be null.");
+        RETURN_HR_IF_NULL_MSG(E_POINTER, fileName, "The argument 'fileName' must not be null.");
+
+        wil::com_ptr<IShellLinkW> shellLink;
+        RETURN_IF_FAILED_MSG(
+            CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_ALL, IID_PPV_ARGS(shellLink.put())),
+            "Failed to create ShellLink.");
+
+        RETURN_IF_FAILED_MSG(shellLink->SetPath(fileLocation), "Failed to set path.");
+        RETURN_IF_FAILED_MSG(shellLink->SetArguments(arguments ? arguments : L""), "Failed to set arguments.");
+        RETURN_IF_FAILED_MSG(shellLink->SetShowCmd(SW_SHOWNORMAL), "Failed to set show command.");
+        if (iconLocation && *iconLocation)
         {
-            hr = S_OK;
+            RETURN_IF_FAILED_MSG(shellLink->SetIconLocation(iconLocation, 0), "Failed to set icon location.");
         }
-    }
-    if (pFileDialog)
-    {
-        pFileDialog->Release();
-    }
 
-    return hr;
-}
+        if (appUserModelId && *appUserModelId)
+        {
+            wil::com_ptr<IPropertyStore> propertyStore;
+            RETURN_IF_FAILED_MSG(
+                shellLink->QueryInterface(IID_PPV_ARGS(propertyStore.put())),
+                "Failed to get IPropertyStore.");
 
-// IHutaoNativeFileSystem4 methods
-HRESULT __stdcall HutaoNativeFileSystem::CopyFileAllowDecryptedDestination(PCWSTR existingFileName, PCWSTR newFileName, BOOL overwrite) noexcept
-{
-    AssertNonNullAndReturn(existingFileName);
-    AssertNonNullAndReturn(newFileName);
+            PROPVARIANT value{};
+            RETURN_IF_FAILED_MSG(
+                InitPropVariantFromString(appUserModelId, &value),
+                "Failed to create the AppUserModelId property value.");
+            auto clearValue = wil::scope_exit([&] { PropVariantClear(&value); });
 
-    // Use CopyFileExW with COPY_FILE_ALLOW_DECRYPTED_DESTINATION flag
-    DWORD flags = COPY_FILE_ALLOW_DECRYPTED_DESTINATION;
-    if (!overwrite)
-    {
-        flags |= COPY_FILE_FAIL_IF_EXISTS;
-    }
+            RETURN_IF_FAILED_MSG(
+                propertyStore->SetValue(PKEY_AppUserModel_ID, value),
+                "Failed to set the AppUserModelId property.");
+            RETURN_IF_FAILED_MSG(propertyStore->Commit(), "Failed to commit the property store.");
+        }
 
-    BOOL result = CopyFileExW(existingFileName, newFileName, nullptr, nullptr, nullptr, flags);
-    if (!result)
-    {
-        HRESULT hr = HRESULT_FROM_WIN32(GetLastError());
-        ThrowForHR(hr, "CopyFileAllowDecryptedDestination failed");
-        return hr;
-    }
+        wil::com_ptr<IPersistFile> persistFile;
+        RETURN_IF_FAILED_MSG(
+            shellLink->QueryInterface(IID_PPV_ARGS(persistFile.put())),
+            "Failed to get IPersistFile.");
 
-    return S_OK;
-}
-
-// IHutaoNativeFileSystem5 methods
-HRESULT __stdcall HutaoNativeFileSystem::ResolveLink(PCWSTR lnkPath, IHutaoString** targetPath) noexcept
-{
-    AssertNonNullAndReturn(lnkPath);
-    AssertNonNullAndReturn(targetPath);
-
-    *targetPath = nullptr;
-
-    IShellLinkW* pShellLink = nullptr;
-    HRESULT hr = CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&pShellLink));
-    hutao::com_ptr<IShellLinkW> shellLink(pShellLink);
-    if (FAILED(hr))
-    {
+        RETURN_IF_FAILED_MSG(persistFile->Save(fileName, FALSE), "Failed to save the shortcut.");
         return S_OK;
     }
 
-    IPersistFile* pPersistFile = nullptr;
-    hr = shellLink->QueryInterface(IID_PPV_ARGS(&pPersistFile));
-    if (FAILED(hr))
+    HRESULT __stdcall HutaoNativeFileSystem::CreateLink(PCWSTR fileLocation, PCWSTR arguments, PCWSTR iconLocation, PCWSTR fileName)
     {
+        return CreateLinkCore(fileLocation, arguments, iconLocation, fileName, nullptr);
+    }
+
+    HRESULT __stdcall HutaoNativeFileSystem::CreateLinkWithAppUserModelId(
+        PCWSTR fileLocation,
+        PCWSTR arguments,
+        PCWSTR iconLocation,
+        PCWSTR fileName,
+        PCWSTR appUserModelId)
+    {
+        return CreateLinkCore(fileLocation, arguments, iconLocation, fileName, appUserModelId);
+    }
+
+    HRESULT HutaoNativeFileSystem::SetDesktopAsStartupLocation(IFileDialog* dialog)
+    {
+        // The original only logs failures here and always lets the dialog open.
+        wil::com_ptr<IShellItem> desktop;
+        HRESULT hr = SHGetKnownFolderItem(
+            FOLDERID_Desktop,
+            KF_FLAG_CREATE | KF_FLAG_NO_APPCONTAINER_REDIRECTION,
+            nullptr,
+            IID_PPV_ARGS(desktop.put()));
+
+        if (SUCCEEDED(hr))
+        {
+            hr = dialog->SetFolder(desktop.get());
+        }
+
+        if (FAILED(hr))
+        {
+            LOG_HR_MSG(hr, "Failed to set the desktop as the startup location.");
+        }
+
         return S_OK;
     }
-    hutao::com_ptr<IPersistFile> persistFile(pPersistFile);
 
-    hr = persistFile->Load(lnkPath, 0);
-    if (FAILED(hr))
+    HRESULT HutaoNativeFileSystem::ShowDialog(IFileDialog* dialog, HWND hwnd, BOOL* picked, IHutaoString** path)
     {
+        *picked = FALSE;
+
+        const HRESULT showResult = dialog->Show(hwnd);
+        if (showResult == HRESULT_FROM_WIN32(ERROR_CANCELLED))
+        {
+            *path = HutaoString::MakeEmpty().detach();
+            return S_OK;
+        }
+        RETURN_IF_FAILED_MSG(showResult, "Failed to show the file dialog.");
+
+        *picked = TRUE;
+
+        wil::com_ptr<IShellItem> resultItem;
+        RETURN_IF_FAILED_MSG(dialog->GetResult(resultItem.put()), "Failed to get the dialog result.");
+
+        wil::unique_cotaskmem_string filePath;
+        RETURN_IF_FAILED_MSG(
+            resultItem->GetDisplayName(SIGDN_FILESYSPATH, filePath.put()),
+            "Failed to get the display name.");
+
+        *path = HutaoString::MakeFromCoTaskMem(std::move(filePath)).detach();
         return S_OK;
     }
 
-    hr = shellLink->Resolve(nullptr, SLR_NO_UI);
-    if (FAILED(hr))
+    HRESULT __stdcall HutaoNativeFileSystem::PickFile(
+        HWND hwnd,
+        PCWSTR title,
+        PCWSTR defaultFileName,
+        PCWSTR fileFilterName,
+        PCWSTR fileFilterType,
+        BOOL* picked,
+        IHutaoString** path)
     {
+        RETURN_HR_IF_NULL_MSG(E_POINTER, picked, "The argument 'picked' must not be null.");
+        RETURN_HR_IF_NULL_MSG(E_POINTER, path, "The argument 'path' must not be null.");
+
+        wil::com_ptr<IFileOpenDialog> dialog;
+        RETURN_IF_FAILED_MSG(
+            CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_ALL, IID_PPV_ARGS(dialog.put())),
+            "Failed to create FileOpenDialog.");
+
+        DWORD options = 0;
+        RETURN_IF_FAILED_MSG(dialog->GetOptions(&options), "Failed to get options.");
+        RETURN_IF_FAILED_MSG(
+            dialog->SetOptions(options | FOS_NOTESTFILECREATE | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR),
+            "Failed to set options.");
+
+        RETURN_IF_FAILED(SetDesktopAsStartupLocation(dialog.get()));
+
+        if (title && *title)
+        {
+            RETURN_IF_FAILED_MSG(dialog->SetTitle(title), "Failed to set title.");
+        }
+        RETURN_IF_FAILED(SetFileName(dialog.get(), defaultFileName));
+
+        if (fileFilterName && *fileFilterName && fileFilterType && *fileFilterType)
+        {
+            const COMDLG_FILTERSPEC spec{ fileFilterName, fileFilterType };
+            RETURN_IF_FAILED_MSG(dialog->SetFileTypes(1, &spec), "Failed to set file types.");
+        }
+
+        return ShowDialog(dialog.get(), hwnd, picked, path);
+    }
+
+    HRESULT __stdcall HutaoNativeFileSystem::SaveFile(
+        HWND hwnd,
+        PCWSTR title,
+        PCWSTR defaultFileName,
+        PCWSTR fileFilterName,
+        PCWSTR fileFilterType,
+        BOOL* picked,
+        IHutaoString** path)
+    {
+        RETURN_HR_IF_NULL_MSG(E_POINTER, picked, "The argument 'picked' must not be null.");
+        RETURN_HR_IF_NULL_MSG(E_POINTER, path, "The argument 'path' must not be null.");
+
+        wil::com_ptr<IFileSaveDialog> dialog;
+        RETURN_IF_FAILED_MSG(
+            CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_ALL, IID_PPV_ARGS(dialog.put())),
+            "Failed to create FileSaveDialog.");
+
+        DWORD options = 0;
+        RETURN_IF_FAILED_MSG(dialog->GetOptions(&options), "Failed to get options.");
+        RETURN_IF_FAILED_MSG(
+            dialog->SetOptions(options | FOS_OVERWRITEPROMPT | FOS_NOTESTFILECREATE | FOS_FORCEFILESYSTEM | FOS_STRICTFILETYPES | FOS_NOCHANGEDIR),
+            "Failed to set options.");
+
+        RETURN_IF_FAILED(SetDesktopAsStartupLocation(dialog.get()));
+
+        if (title && *title)
+        {
+            RETURN_IF_FAILED_MSG(dialog->SetTitle(title), "Failed to set title.");
+        }
+        RETURN_IF_FAILED(SetFileName(dialog.get(), defaultFileName));
+
+        if (fileFilterName && *fileFilterName && fileFilterType && *fileFilterType)
+        {
+            const COMDLG_FILTERSPEC spec{ fileFilterName, fileFilterType };
+            RETURN_IF_FAILED_MSG(dialog->SetFileTypes(1, &spec), "Failed to set file types.");
+        }
+
+        return ShowDialog(dialog.get(), hwnd, picked, path);
+    }
+
+    HRESULT __stdcall HutaoNativeFileSystem::PickFolder(HWND hwnd, PCWSTR title, BOOL* picked, IHutaoString** path)
+    {
+        RETURN_HR_IF_NULL_MSG(E_POINTER, picked, "The argument 'picked' must not be null.");
+        RETURN_HR_IF_NULL_MSG(E_POINTER, path, "The argument 'path' must not be null.");
+
+        wil::com_ptr<IFileOpenDialog> dialog;
+        RETURN_IF_FAILED_MSG(
+            CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_ALL, IID_PPV_ARGS(dialog.put())),
+            "Failed to create FileOpenDialog.");
+
+        DWORD options = 0;
+        RETURN_IF_FAILED_MSG(dialog->GetOptions(&options), "Failed to get options.");
+        RETURN_IF_FAILED_MSG(
+            dialog->SetOptions(options | FOS_NOTESTFILECREATE | FOS_FORCEFILESYSTEM | FOS_PICKFOLDERS | FOS_NOCHANGEDIR),
+            "Failed to set options.");
+
+        RETURN_IF_FAILED(SetDesktopAsStartupLocation(dialog.get()));
+
+        if (title && *title)
+        {
+            RETURN_IF_FAILED_MSG(dialog->SetTitle(title), "Failed to set title.");
+        }
+
+        return ShowDialog(dialog.get(), hwnd, picked, path);
+    }
+
+    HRESULT __stdcall HutaoNativeFileSystem::CopyFileAllowDecryptedDestination(
+        PCWSTR existingFileName,
+        PCWSTR newFileName,
+        BOOL overwrite)
+    {
+        RETURN_HR_IF_MSG(E_INVALIDARG, existingFileName == nullptr || *existingFileName == L'\0',
+            "The parameter existingFileName must not be null or empty.");
+        RETURN_HR_IF_MSG(E_INVALIDARG, newFileName == nullptr || *newFileName == L'\0',
+            "The parameter newFileName must not be null or empty.");
+        RETURN_HR_IF_MSG(HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED), wcslen(existingFileName) > MAX_PATH,
+            "The length of existingFileName must not exceed MAX_PATH.");
+        RETURN_HR_IF_MSG(HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED), wcslen(newFileName) > MAX_PATH,
+            "The length of newFileName must not exceed MAX_PATH.");
+
+        const DWORD flags = COPY_FILE_ALLOW_DECRYPTED_DESTINATION | (overwrite ? 0 : COPY_FILE_FAIL_IF_EXISTS);
+        RETURN_LAST_ERROR_IF_MSG(!CopyFileExW(existingFileName, newFileName, nullptr, nullptr, nullptr, flags),
+            "Failed to copy file.");
         return S_OK;
     }
 
-    wchar_t buffer[MAX_PATH] = { 0 };
-    hr = shellLink->GetPath(buffer, MAX_PATH, nullptr, SLGP_RAWPATH);
-    if (SUCCEEDED(hr) && buffer[0] != L'\0')
+    HRESULT __stdcall HutaoNativeFileSystem::ResolveLink(PCWSTR lnkPath, IHutaoString** targetPath)
     {
-        hr = CreateHutaoStringFromWideString(buffer, targetPath);
-    }
+        RETURN_HR_IF_NULL_MSG(E_POINTER, lnkPath, "The argument 'lnkPath' must not be null.");
+        RETURN_HR_IF_NULL_MSG(E_POINTER, targetPath, "The argument 'targetPath' must not be null.");
+        *targetPath = nullptr;
 
-    return S_OK;
+        wil::com_ptr<IShellLinkW> shellLink;
+        if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_ALL, IID_PPV_ARGS(shellLink.put()))))
+        {
+            return S_OK;
+        }
+
+        wil::com_ptr<IPersistFile> persistFile;
+        if (FAILED(shellLink->QueryInterface(IID_PPV_ARGS(persistFile.put()))))
+        {
+            return S_OK;
+        }
+
+        if (FAILED(persistFile->Load(lnkPath, 0)))
+        {
+            return S_OK;
+        }
+
+        if (FAILED(shellLink->Resolve(nullptr, SLR_NO_UI)))
+        {
+            return S_OK;
+        }
+
+        wchar_t buffer[MAX_PATH]{};
+        if (SUCCEEDED(shellLink->GetPath(buffer, MAX_PATH, nullptr, SLGP_RAWPATH)) && buffer[0] != L'\0')
+        {
+            *targetPath = HutaoString::Make(buffer).detach();
+        }
+
+        return S_OK;
+    }
 }
 
-// IHutaoNativeFileSystem6 methods
-HRESULT __stdcall HutaoNativeFileSystem::CreateLinkWithAppUserModelId(PCWSTR fileLocation, PCWSTR arguments, PCWSTR iconLocation, PCWSTR fileName, PCWSTR appUserModelId) noexcept
-{
-	AssertNonNullAndReturn(fileLocation);
-	AssertNonNullAndReturn(fileName);
-	AssertNonNullAndReturn(appUserModelId);
 
-	// Create IShellLink object
-	IShellLinkW* pShellLink = nullptr;
-	HRESULT hr = CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&pShellLink));
-	hutao::com_ptr<IShellLinkW> shellLink(pShellLink);
-	if (FAILED(hr))
-	{
-		ThrowForHR(hr, "CoCreateInstance for IShellLink failed");
-		return hr;
-	}
-
-	// Set path
-	hr = shellLink->SetPath(fileLocation);
-	if (FAILED(hr))
-	{
-		ThrowForHR(hr, "IShellLink::SetPath failed");
-		return hr;
-	}
-
-	// Set arguments if provided
-	if (arguments != nullptr && wcslen(arguments) > 0)
-	{
-		hr = shellLink->SetArguments(arguments);
-		if (FAILED(hr))
-		{
-			ThrowForHR(hr, "IShellLink::SetArguments failed");
-			return hr;
-		}
-	}
-
-	// Set icon location if provided
-	if (iconLocation != nullptr && wcslen(iconLocation) > 0)
-	{
-		hr = shellLink->SetIconLocation(iconLocation, 0);
-		if (FAILED(hr))
-		{
-			ThrowForHR(hr, "IShellLink::SetIconLocation failed");
-			return hr;
-		}
-	}
-
-	// Set AppUserModelID via IPropertyStore
-	IPropertyStore* pPropertyStore = nullptr;
-	hr = shellLink->QueryInterface(IID_PPV_ARGS(&pPropertyStore));
-	if (FAILED(hr))
-	{
-		ThrowForHR(hr, "QueryInterface for IPropertyStore failed");
-		return hr;
-	}
-	hutao::com_ptr<IPropertyStore> propertyStore(pPropertyStore);
-
-	PROPVARIANT propVar;
-	hr = InitPropVariantFromString(appUserModelId, &propVar);
-	if (FAILED(hr))
-	{
-		ThrowForHR(hr, "InitPropVariantFromString failed");
-		return hr;
-	}
-
-	hr = propertyStore->SetValue(PKEY_AppUserModel_ID_Hutao, propVar);
-	PropVariantClear(&propVar);
-	if (FAILED(hr))
-	{
-		ThrowForHR(hr, "IPropertyStore::SetValue failed");
-		return hr;
-	}
-
-	hr = propertyStore->Commit();
-	if (FAILED(hr))
-	{
-		ThrowForHR(hr, "IPropertyStore::Commit failed");
-		return hr;
-	}
-
-	// Get IPersistFile interface and save
-	IPersistFile* pPersistFile = nullptr;
-	hr = shellLink->QueryInterface(IID_PPV_ARGS(&pPersistFile));
-	if (FAILED(hr))
-	{
-		ThrowForHR(hr, "QueryInterface for IPersistFile failed");
-		return hr;
-	}
-	hutao::com_ptr<IPersistFile> persistFile(pPersistFile);
-
-	hr = persistFile->Save(fileName, TRUE);
-	if (FAILED(hr))
-	{
-		ThrowForHR(hr, "IPersistFile::Save failed");
-		return hr;
-	}
-
-	return S_OK;
-}

@@ -1,8 +1,8 @@
-Ôªø#include "pch.h"
+#include "pch.h"
 #include "HookUtils.h"
 #include "StringUtils.h"
 
-// ‰ΩøÁî®WindowsÈí©Â≠êÊ≥®ÂÖ•DLL
+//  π”√Windowsπ≥◊”◊¢»ÎDLL
 HRESULT InjectUsingHook(LPCWSTR dllPath, LPCWSTR functionName, DWORD threadId, int hookType)
 {
     if (!dllPath || !functionName) {
@@ -23,14 +23,14 @@ HRESULT InjectUsingHook(LPCWSTR dllPath, LPCWSTR functionName, DWORD threadId, i
     HOOKPROC hookProc = NULL;
 
     if ((DWORD_PTR)ansiFunctionName <= 0xFFFF) {
-        // ÊòØÂ∫èÂè∑
+        //  «–Ú∫≈
         hookProc = (HOOKPROC)GetProcAddress(hHookDll, ansiFunctionName);
     }
     else {
-        // ÊòØÂ≠óÁ¨¶‰∏≤ÊåáÈíà
+        //  «◊÷∑˚¥Æ÷∏’Î
         hookProc = (HOOKPROC)GetProcAddress(hHookDll, ansiFunctionName);
 
-        // ÈáäÊîæËΩ¨Êç¢ÁöÑÂ≠óÁ¨¶‰∏≤
+        //  Õ∑≈◊™ªªµƒ◊÷∑˚¥Æ
         FreeConvertedString((LPVOID)ansiFunctionName);
     }
 
@@ -39,12 +39,12 @@ HRESULT InjectUsingHook(LPCWSTR dllPath, LPCWSTR functionName, DWORD threadId, i
         return HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
     }
 
-    // ËÆæÁΩÆWindowsÈí©Â≠ê
+    // …Ë÷√Windowsπ≥◊”
     HHOOK hHook = SetWindowsHookExW(
-        hookType,           // Èí©Â≠êÁ±ªÂûã
-        hookProc,           // Èí©Â≠êËøáÁ®ã
-        hHookDll,           // ÂåÖÂê´Èí©Â≠êËøáÁ®ãÁöÑDLL
-        threadId            // ÁõÆÊ†áÁ∫øÁ®ãIDÔºà0Ë°®Á§∫ÂÖ®Â±ÄÈí©Â≠êÔºâ
+        hookType,           // π≥◊”¿‡–Õ
+        hookProc,           // π≥◊”π˝≥Ã
+        hHookDll,           // ∞¸∫¨π≥◊”π˝≥ÃµƒDLL
+        threadId            // ƒø±Íœﬂ≥ÃID£®0±Ì æ»´æ÷π≥◊”£©
     );
 
     if (!hHook) {
@@ -53,78 +53,25 @@ HRESULT InjectUsingHook(LPCWSTR dllPath, LPCWSTR functionName, DWORD threadId, i
         return HRESULT_FROM_WIN32(lastError);
     }
 
-    // Ëß¶ÂèëÈí©Â≠ê - ÂèëÈÄÅÊ∂àÊÅØÂà∞ÁõÆÊ†áÁ∫øÁ®ãÁöÑÊ∂àÊÅØÈòüÂàó
+    // ¥•∑¢π≥◊” - ∑¢ÀÕœ˚œ¢µΩƒø±Íœﬂ≥Ãµƒœ˚œ¢∂”¡–
     if (threadId != 0) {
-        // Á∫øÁ®ãÁâπÂÆöÁöÑÈí©Â≠êÔºåÂèëÈÄÅÁ∫øÁ®ãÊ∂àÊÅØ
+        // œﬂ≥ÃÃÿ∂®µƒπ≥◊”£¨∑¢ÀÕœﬂ≥Ãœ˚œ¢
         PostThreadMessageW(threadId, WM_NULL, 0, 0);
     }
     else {
-        // ÂÖ®Â±ÄÈí©Â≠êÔºåÂèëÈÄÅÂπøÊí≠Ê∂àÊÅØ
+        // »´æ÷π≥◊”£¨∑¢ÀÕπ„≤•œ˚œ¢
         PostMessageW(HWND_BROADCAST, WM_NULL, 0, 0);
     }
 
-    // Á≠âÂæÖ‰∏ÄÊÆµÊó∂Èó¥Á°Æ‰øùDLLË¢´Âä†ËΩΩ
+    // µ»¥˝“ª∂Œ ±º‰»∑±£DLL±ªº”‘ÿ
     Sleep(100);
 
-    // Âç∏ËΩΩÈí©Â≠êÔºàDLLÂ∑≤Ê≥®ÂÖ•Ôºå‰∏çÈúÄË¶Å‰øùÊåÅÈí©Â≠êÔºâ
+    // –∂‘ÿπ≥◊”£®DLL“—◊¢»Î£¨≤ª–Ë“™±£≥÷π≥◊”£©
     UnhookWindowsHookEx(hHook);
 
-    // ÈáäÊîæÂΩìÂâçËøõÁ®ã‰∏≠ÁöÑDLLÔºà‰∏çÂΩ±ÂìçÂ∑≤Ê≥®ÂÖ•Âà∞ÁõÆÊ†áËøõÁ®ãÁöÑDLLÔºâ
+    //  Õ∑≈µ±«∞Ω¯≥Ã÷–µƒDLL£®≤ª”∞œÏ“—◊¢»ÎµΩƒø±ÍΩ¯≥ÃµƒDLL£©
     FreeLibrary(hHookDll);
 
     return S_OK;
 }
 
-// Ê£ÄÊü•Èí©Â≠êÊòØÂê¶ÂèØÁî®
-BOOL IsHookAvailable(int hookType)
-{
-    // ‰∏¥Êó∂Èí©Â≠êËøáÁ®ã
-    HOOKPROC tempProc = [](int nCode, WPARAM wParam, LPARAM lParam) -> LRESULT {
-        return CallNextHookEx(NULL, nCode, wParam, lParam);
-        };
-
-    // Â∞ùËØïËÆæÁΩÆ‰∏Ä‰∏™‰∏¥Êó∂Èí©Â≠êÊù•Ê£ÄÊü•ÊòØÂê¶ÂèØÁî®
-    HHOOK hHook = SetWindowsHookExW(hookType, tempProc, NULL, 0);
-
-    if (hHook) {
-        UnhookWindowsHookEx(hHook);
-        return TRUE;
-    }
-
-    return FALSE;
-}
-
-// Ëé∑ÂèñÈí©Â≠êÁ±ªÂûãÂêçÁß∞
-LPCWSTR GetHookTypeName(int hookType)
-{
-    switch (hookType) {
-    case WH_GETMESSAGE:
-        return L"WH_GETMESSAGE";
-    case WH_CALLWNDPROC:
-        return L"WH_CALLWNDPROC";
-    case WH_KEYBOARD:
-        return L"WH_KEYBOARD";
-    case WH_MOUSE:
-        return L"WH_MOUSE";
-    case WH_KEYBOARD_LL:
-        return L"WH_KEYBOARD_LL";
-    case WH_MOUSE_LL:
-        return L"WH_MOUSE_LL";
-    case WH_SHELL:
-        return L"WH_SHELL";
-    case WH_FOREGROUNDIDLE:
-        return L"WH_FOREGROUNDIDLE";
-    case WH_CBT:
-        return L"WH_CBT";
-    case WH_MSGFILTER:
-        return L"WH_MSGFILTER";
-    case WH_JOURNALRECORD:
-        return L"WH_JOURNALRECORD";
-    case WH_JOURNALPLAYBACK:
-        return L"WH_JOURNALPLAYBACK";
-    case WH_SYSMSGFILTER:
-        return L"WH_SYSMSGFILTER";
-    default:
-        return L"UNKNOWN";
-    }
-}

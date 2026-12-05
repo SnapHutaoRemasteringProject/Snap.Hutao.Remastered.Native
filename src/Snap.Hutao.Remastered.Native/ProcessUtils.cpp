@@ -1,14 +1,14 @@
-ï»¿#include "pch.h"
+#include "pch.h"
 #include "ProcessUtils.h"
 #include <TlHelp32.h>
 #include <wchar.h>
 #include <string.h>
 
-// è·å–è¿›ç¨‹çš„ä¸»çº¿ç¨‹IDï¼ˆåˆ›å»ºæ—¶é—´æœ€æ—©çš„çº¿ç¨‹ï¼‰
+// »ñÈ¡½ø³ÌµÄÖ÷Ïß³ÌID£¨´´½¨Ê±¼ä×îÔçµÄÏß³Ì£©
 DWORD GetMainThreadId(DWORD processId)
 {
     DWORD mainThreadId = 0;
-    ULONGLONG minCreateTime = ~(ULONGLONG)0; // æœ€å¤§å¯èƒ½å€¼
+    ULONGLONG minCreateTime = ~(ULONGLONG)0; // ×î´ó¿ÉÄÜÖµ
 
     HANDLE hSnapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
     if (hSnapshot == INVALID_HANDLE_VALUE) {
@@ -21,7 +21,7 @@ DWORD GetMainThreadId(DWORD processId)
     if (Thread32First(hSnapshot, &te32)) {
         do {
             if (te32.th32OwnerProcessID == processId) {
-                // æ‰“å¼€çº¿ç¨‹å¥æŸ„ä»¥è·å–åˆ›å»ºæ—¶é—´
+                // ´ò¿ªÏß³Ì¾ä±úÒÔ»ñÈ¡´´½¨Ê±¼ä
                 HANDLE hThread = OpenThread(
                     THREAD_QUERY_INFORMATION,
                     FALSE,
@@ -34,7 +34,7 @@ DWORD GetMainThreadId(DWORD processId)
                         ULONGLONG createTime64 = ((ULONGLONG)createTime.dwHighDateTime << 32) |
                             createTime.dwLowDateTime;
 
-                        // æ‰¾åˆ°åˆ›å»ºæ—¶é—´æœ€æ—©çš„çº¿ç¨‹ï¼ˆé€šå¸¸æ˜¯ä¸»çº¿ç¨‹ï¼‰
+                        // ÕÒµ½´´½¨Ê±¼ä×îÔçµÄÏß³Ì£¨Í¨³£ÊÇÖ÷Ïß³Ì£©
                         if (createTime64 < minCreateTime) {
                             minCreateTime = createTime64;
                             mainThreadId = te32.th32ThreadID;
@@ -50,7 +50,7 @@ DWORD GetMainThreadId(DWORD processId)
     return mainThreadId;
 }
 
-// æŸ¥æ‰¾è¿›ç¨‹çš„ä»»æ„çº¿ç¨‹ID
+// ²éÕÒ½ø³ÌµÄÈÎÒâÏß³ÌID
 DWORD FindAnyThreadId(DWORD processId)
 {
     HANDLE hSnapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
@@ -75,83 +75,3 @@ DWORD FindAnyThreadId(DWORD processId)
     return 0;
 }
 
-// è·å–è¿œç¨‹è¿›ç¨‹ä¸­çš„æ¨¡å—å¥æŸ„
-HMODULE GetRemoteModuleHandle(DWORD processId, LPCWSTR moduleName)
-{
-    HANDLE hSnapshot = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, processId);
-    if (hSnapshot == INVALID_HANDLE_VALUE) {
-        return NULL;
-    }
-
-    MODULEENTRY32W me32;
-    me32.dwSize = sizeof(MODULEENTRY32W);
-
-    HMODULE hModule = NULL;
-
-    if (Module32FirstW(hSnapshot, &me32)) {
-        do {
-            // æå–æ¨¡å—æ–‡ä»¶åï¼ˆä¸å«è·¯å¾„ï¼‰
-            WCHAR moduleFile[MAX_PATH];
-            const WCHAR* lastBackslash = wcsrchr(moduleName, L'\\');
-            const WCHAR* lastSlash = wcsrchr(moduleName, L'/');
-            const WCHAR* fileName = NULL;
-
-            if (lastBackslash || lastSlash) {
-                fileName = (lastBackslash > lastSlash) ? lastBackslash + 1 : lastSlash + 1;
-            }
-            else {
-                fileName = (WCHAR*)moduleName;
-            }
-
-            // æ¯”è¾ƒæ¨¡å—åï¼ˆä¸åŒºåˆ†å¤§å°å†™ï¼‰
-            if (_wcsicmp(me32.szModule, fileName) == 0) {
-                hModule = me32.hModule;
-                break;
-            }
-        } while (Module32NextW(hSnapshot, &me32));
-    }
-
-    CloseHandle(hSnapshot);
-    return hModule;
-}
-
-// æ£€æŸ¥è¿›ç¨‹æ˜¯å¦åœ¨è¿è¡Œ
-BOOL IsProcessRunning(DWORD processId)
-{
-    HANDLE hProcess = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, processId);
-    if (hProcess) {
-        DWORD exitCode = 0;
-        if (GetExitCodeProcess(hProcess, &exitCode)) {
-            CloseHandle(hProcess);
-            return (exitCode == STILL_ACTIVE);
-        }
-        CloseHandle(hProcess);
-    }
-    return FALSE;
-}
-
-// æ ¹æ®è¿›ç¨‹åè·å–è¿›ç¨‹ID
-DWORD GetProcessIdByName(LPCWSTR processName)
-{
-    HANDLE hSnapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (hSnapshot == INVALID_HANDLE_VALUE) {
-        return 0;
-    }
-
-    PROCESSENTRY32W pe32;
-    pe32.dwSize = sizeof(PROCESSENTRY32W);
-
-    DWORD processId = 0;
-
-    if (Process32FirstW(hSnapshot, &pe32)) {
-        do {
-            if (_wcsicmp(pe32.szExeFile, processName) == 0) {
-                processId = pe32.th32ProcessID;
-                break;
-            }
-        } while (Process32NextW(hSnapshot, &pe32));
-    }
-
-    CloseHandle(hSnapshot);
-    return processId;
-}

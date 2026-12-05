@@ -1,34 +1,16 @@
 ﻿#include "pch.h"
 #include "HutaoNativeDeviceCapabilities.h"
 
-HRESULT __stdcall HutaoNativeDeviceCapabilities::GetPrimaryScreenVerticalRefreshRate(int* refreshRate) noexcept
+namespace hutao
 {
-    if (refreshRate == nullptr)
+    HRESULT __stdcall HutaoNativeDeviceCapabilities::GetPrimaryScreenVerticalRefreshRate(int* refreshRate)
     {
-        return E_POINTER;
-    }
+        RETURN_HR_IF_NULL_MSG(E_POINTER, refreshRate, "The argument 'refreshRate' must not be null.");
 
-    // 获取主显示器的刷新率
-    HDC hdc = GetDC(nullptr);
-    if (hdc == nullptr)
-    {
-        return HRESULT_FROM_WIN32(GetLastError());
-    }
+        auto hdc = wil::GetDC(nullptr);
+        RETURN_HR_IF_NULL_MSG(E_FAIL, hdc, "Failed to get DC.");
 
-    int refresh = GetDeviceCaps(hdc, VREFRESH);
-    ReleaseDC(nullptr, hdc);
-
-    // GetDeviceCaps返回的是垂直刷新率（以赫兹为单位）
-    // 如果返回0或1，可能表示无法获取刷新率
-    if (refresh <= 1)
-    {
-        // 默认返回60Hz
-        *refreshRate = 60;
+        *refreshRate = GetDeviceCaps(hdc.get(), VREFRESH);
+        return S_OK;
     }
-    else
-    {
-        *refreshRate = refresh;
-    }
-
-    return S_OK;
 }

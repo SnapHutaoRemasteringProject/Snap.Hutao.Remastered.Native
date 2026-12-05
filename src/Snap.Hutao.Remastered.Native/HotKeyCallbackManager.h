@@ -1,21 +1,9 @@
 ﻿#pragma once
 
-#include "HutaoNativeHotKeyBeforeSwitchCallback.h"
-#include <Windows.h>
+#include "pch.h"
 
-class HotKeyCallbackManager
+namespace hutao
 {
-public:
-    HotKeyCallbackManager();
-    ~HotKeyCallbackManager();
-
-    void Initialize(HutaoNativeHotKeyBeforeSwitchCallback callback);
-    HutaoNativeHotKeyBeforeSwitchCallback GetCallback();
-    BOOL InvokeCallback();
-    void ClearCallback();
-
-private:
-    HutaoNativeHotKeyBeforeSwitchCallback callback_ = {};
-};
-
-extern HotKeyCallbackManager hotKeyCallbackManager;
+    void SetHotKeyBeforeSwitchCallback(HutaoNativeHotKeyBeforeSwitchCallback callback);
+    bool InvokeHotKeyBeforeSwitchCallback();
+}

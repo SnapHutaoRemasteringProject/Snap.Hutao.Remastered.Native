@@ -1,61 +1,53 @@
-﻿#pragma once
-#include "IHutaoNativeFileSystem.h"
-#include "IHutaoNativeFileSystem2.h"
-#include "IHutaoNativeFileSystem3.h"
-#include "IHutaoNativeFileSystem4.h"
-#include "IHutaoNativeFileSystem5.h"
-#include "IHutaoNativeFileSystem6.h"
-#include "IHutaoString.h"
-#include "CustomImplements.h"
-#include <Windows.h>
-#include <ShlObj.h>
-#include <shellapi.h>
-#include <string>
+#pragma once
 
-class HutaoNativeFileSystem : public hutao::CustomImplements<HutaoNativeFileSystem,
-    IHutaoNativeFileSystem,
-    IHutaoNativeFileSystem2,
-    IHutaoNativeFileSystem3,
-    IHutaoNativeFileSystem4,
-    IHutaoNativeFileSystem5,
-    IHutaoNativeFileSystem6>
+#include "pch.h"
+
+namespace hutao
 {
-public:
-    HutaoNativeFileSystem() = default;
-    ~HutaoNativeFileSystem() = default;
+    class HutaoNativeFileSystem : public Microsoft::WRL::RuntimeClass<
+        Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
+        IAgileObject,
+        IHutaoNativeFileSystem,
+        IHutaoNativeFileSystem2,
+        IHutaoNativeFileSystem3,
+        IHutaoNativeFileSystem4,
+        IHutaoNativeFileSystem5,
+        IHutaoNativeFileSystem6>
+    {
+    public:
+        HRESULT __stdcall RenameItem(PCWSTR filePath, PCWSTR newName) override;
+        HRESULT __stdcall RenameItemWithOptions(PCWSTR filePath, PCWSTR newName, long flags) override;
+        HRESULT __stdcall MoveItem(PCWSTR oldPath, PCWSTR newFolder) override;
+        HRESULT __stdcall MoveItemWithOptions(PCWSTR oldPath, PCWSTR newFolder, long flags) override;
+        HRESULT __stdcall MoveItemWithName(PCWSTR oldPath, PCWSTR newFolder, PCWSTR name) override;
+        HRESULT __stdcall MoveItemWithNameAndOptions(PCWSTR oldPath, PCWSTR newFolder, PCWSTR name, long flags) override;
+        HRESULT __stdcall CopyItem(PCWSTR oldPath, PCWSTR newFolder) override;
+        HRESULT __stdcall CopyItemWithOptions(PCWSTR oldPath, PCWSTR newFolder, long flags) override;
+        HRESULT __stdcall CopyItemWithName(PCWSTR oldPath, PCWSTR newFolder, PCWSTR name) override;
+        HRESULT __stdcall CopyItemWithNameAndOptions(PCWSTR oldPath, PCWSTR newFolder, PCWSTR name, long flags) override;
+        HRESULT __stdcall DeleteItem(PCWSTR filePath) override;
+        HRESULT __stdcall DeleteItemWithOptions(PCWSTR filePath, long flags) override;
 
-    // IHutaoNativeFileSystem methods
-    HRESULT __stdcall RenameItem(PCWSTR filePath, PCWSTR newName) noexcept override;
-    HRESULT __stdcall RenameItemWithOptions(PCWSTR filePath, PCWSTR newName, long flags) noexcept override;
-    HRESULT __stdcall MoveItem(PCWSTR oldPath, PCWSTR newFolder) noexcept override;
-    HRESULT __stdcall MoveItemWithOptions(PCWSTR oldPath, PCWSTR newFolder, long flags) noexcept override;
-    HRESULT __stdcall MoveItemWithName(PCWSTR oldPath, PCWSTR newFolder, PCWSTR name) noexcept override;
-    HRESULT __stdcall MoveItemWithNameAndOptions(PCWSTR oldPath, PCWSTR newFolder, PCWSTR name, long flags) noexcept override;
-    HRESULT __stdcall CopyItem(PCWSTR oldPath, PCWSTR newFolder) noexcept override;
-    HRESULT __stdcall CopyItemWithOptions(PCWSTR oldPath, PCWSTR newFolder, long flags) noexcept override;
-    HRESULT __stdcall CopyItemWithName(PCWSTR oldPath, PCWSTR newFolder, PCWSTR name) noexcept override;
-    HRESULT __stdcall CopyItemWithNameAndOptions(PCWSTR oldPath, PCWSTR newFolder, PCWSTR name, long flags) noexcept override;
-    HRESULT __stdcall DeleteItem(PCWSTR filePath) noexcept override;
-    HRESULT __stdcall DeleteItemWithOptions(PCWSTR filePath, long flags) noexcept override;
+        HRESULT __stdcall CreateLink(PCWSTR fileLocation, PCWSTR arguments, PCWSTR iconLocation, PCWSTR fileName) override;
 
-    // IHutaoNativeFileSystem2 methods
-    HRESULT __stdcall CreateLink(PCWSTR fileLocation, PCWSTR arguments, PCWSTR iconLocation, PCWSTR fileName) noexcept override;
+        HRESULT __stdcall PickFile(HWND hwnd, PCWSTR title, PCWSTR defaultFileName, PCWSTR fileFilterName, PCWSTR fileFilterType, BOOL* picked, IHutaoString** path) override;
+        HRESULT __stdcall SaveFile(HWND hwnd, PCWSTR title, PCWSTR defaultFileName, PCWSTR fileFilterName, PCWSTR fileFilterType, BOOL* picked, IHutaoString** path) override;
+        HRESULT __stdcall PickFolder(HWND hwnd, PCWSTR title, BOOL* picked, IHutaoString** path) override;
 
-    // IHutaoNativeFileSystem3 methods
-    HRESULT __stdcall PickFile(HWND hwnd, PCWSTR title, PCWSTR defaultFileName, PCWSTR fileFilterName, PCWSTR fileFilterType, BOOL* picked, IHutaoString** path) noexcept override;
-    HRESULT __stdcall SaveFile(HWND hwnd, PCWSTR title, PCWSTR defaultFileName, PCWSTR fileFilterName, PCWSTR fileFilterType, BOOL* picked, IHutaoString** path) noexcept override;
-    HRESULT __stdcall PickFolder(HWND hwnd, PCWSTR title, BOOL* picked, IHutaoString** path) noexcept override;
+        HRESULT __stdcall CopyFileAllowDecryptedDestination(PCWSTR existingFileName, PCWSTR newFileName, BOOL overwrite) override;
 
-    // IHutaoNativeFileSystem4 methods
-    HRESULT __stdcall CopyFileAllowDecryptedDestination(PCWSTR existingFileName, PCWSTR newFileName, BOOL overwrite) noexcept override;
+        HRESULT __stdcall ResolveLink(PCWSTR lnkPath, IHutaoString** targetPath) override;
 
-    // IHutaoNativeFileSystem5 methods
-    HRESULT __stdcall ResolveLink(PCWSTR lnkPath, IHutaoString** targetPath) noexcept override;
+        HRESULT __stdcall CreateLinkWithAppUserModelId(PCWSTR fileLocation, PCWSTR arguments, PCWSTR iconLocation, PCWSTR fileName, PCWSTR appUserModelId) override;
 
-    // IHutaoNativeFileSystem6 methods
-    HRESULT __stdcall CreateLinkWithAppUserModelId(PCWSTR fileLocation, PCWSTR arguments, PCWSTR iconLocation, PCWSTR fileName, PCWSTR appUserModelId) noexcept override;
+    private:
+        static HRESULT RenameItemCore(PCWSTR filePath, PCWSTR newName, long flags);
+        static HRESULT MoveItemCore(PCWSTR oldPath, PCWSTR newFolder, PCWSTR name, long flags);
+        static HRESULT CopyItemCore(PCWSTR oldPath, PCWSTR newFolder, PCWSTR name, long flags);
+        static HRESULT DeleteItemCore(PCWSTR filePath, long flags);
+        static HRESULT SetDesktopAsStartupLocation(IFileDialog* dialog);
+        static HRESULT ShowDialog(IFileDialog* dialog, HWND hwnd, BOOL* picked, IHutaoString** path);
+        static HRESULT CreateLinkCore(PCWSTR fileLocation, PCWSTR arguments, PCWSTR iconLocation, PCWSTR fileName, PCWSTR appUserModelId);
+    };
+}
 
-private:
-    static HRESULT PerformFileOperation(UINT operation, PCWSTR source, PCWSTR destination, long flags);
-    static HRESULT CreateHutaoStringFromWideString(PCWSTR wideString, IHutaoString** ppString);
-};

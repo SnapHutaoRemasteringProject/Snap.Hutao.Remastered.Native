@@ -1,1150 +1,720 @@
-﻿#include "pch.h"
+#include "pch.h"
 #include "HutaoNative.h"
-#include "HutaoNativeRegistryNotification.h"
-#include "IHutaoNativeLoopbackSupport.h"
-#include "IHutaoNativeRegistryNotification.h"
-#include "IHutaoNativeWindowNonRude.h"
-#include "IHutaoNativeWindowSubclass.h"
-#include "HutaoNativeLoopbackSupport.h"
-#include "HutaoNativeWindowSubclass.h"
-#include "HutaoNativeWindowSubclassCallback.h"
+
 #include "HutaoNativeDeviceCapabilities.h"
-#include "HutaoNativePhysicalDrive.h"
-#include "HutaoNativeLogicalDrive.h"
-#include "HutaoNativeInputLowLevelKeyboardSource.h"
 #include "HutaoNativeFileSystem.h"
-#include "HutaoNativeNotifyIcon.h"
 #include "HutaoNativeHotKeyAction.h"
+#include "HutaoNativeInputLowLevelKeyboardSource.h"
+#include "HutaoNativeLogicalDrive.h"
+#include "HutaoNativeLoopbackSupport.h"
+#include "HutaoNativeNotifyIcon.h"
+#include "HutaoNativePhysicalDrive.h"
 #include "HutaoNativeProcess.h"
+#include "HutaoNativeRegistryNotification.h"
 #include "HutaoNativeWindowNonRude.h"
-#include <Lmcons.h>
+#include "HutaoNativeWindowSubclass.h"
+
 #include <comdef.h>
-#include <taskschd.h>
-#include <appmodel.h>
 #include <strsafe.h>
 
 #pragma comment(lib, "Taskschd.lib")
 #pragma comment(lib, "Ole32.lib")
 
-namespace
+namespace hutao
 {
-    constexpr DWORD USERNAME_DOMAIN_LEN = DNLEN + UNLEN + 2;
-    constexpr DWORD USERNAME_LEN = UNLEN + 1;
-
-    HutaoString GetWindowsAppsAliasPath(PCWSTR exeName)
+    namespace
     {
-        wchar_t localAppData[MAX_PATH]{};
+        constexpr DWORD USERNAME_DOMAIN_LEN = DNLEN + UNLEN + 2;
+        constexpr DWORD USERNAME_LEN = UNLEN + 1;
 
-        DWORD len = GetEnvironmentVariableW(
-            L"LOCALAPPDATA",
-            localAppData,
-            MAX_PATH);
-
-        if (len == 0 || len >= MAX_PATH)
+        std::wstring GetWindowsAppsAliasPath(PCWSTR exeName)
         {
-            return L"";
+            std::wstring localAppData(MAX_PATH, L'\0');
+            DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", localAppData.data(), static_cast<DWORD>(localAppData.size()));
+            if (length == 0 || length >= localAppData.size())
+            {
+                return {};
+            }
+
+            localAppData.resize(length);
+            localAppData += L"\\Microsoft\\WindowsApps\\";
+            localAppData += exeName;
+            return localAppData;
         }
 
-        
-
-        HutaoString result(localAppData);
-        result += L"\\Microsoft\\WindowsApps\\";
-        result += exeName;
-
-        return result;
-    }
-
-    HRESULT GetCurrentUserAndTaskName(_Out_writes_z_(USERNAME_DOMAIN_LEN) WCHAR* usernameDomain, _Out_writes_z_(USERNAME_LEN) WCHAR* username, HutaoString& taskName)
-    {
-        if (!GetEnvironmentVariableW(L"USERNAME", username, USERNAME_LEN))
+        HRESULT GetCurrentUserAndTaskName(
+            _Out_writes_z_(USERNAME_DOMAIN_LEN) WCHAR* usernameDomain,
+            _Out_writes_z_(USERNAME_LEN) WCHAR* username,
+            std::wstring& taskName)
         {
-            return HRESULT_FROM_WIN32(GetLastError());
-        }
+            RETURN_HR_IF_NULL_MSG(E_POINTER, usernameDomain, "The argument 'usernameDomain' must not be null.");
+            RETURN_HR_IF_NULL_MSG(E_POINTER, username, "The argument 'username' must not be null.");
 
-        if (!GetEnvironmentVariableW(L"USERDOMAIN", usernameDomain, USERNAME_DOMAIN_LEN))
-        {
-            return HRESULT_FROM_WIN32(GetLastError());
-        }
+            if (!GetEnvironmentVariableW(L"USERNAME", username, USERNAME_LEN))
+            {
+                RETURN_LAST_ERROR_MSG("Failed to get USERNAME.");
+            }
 
-        HRESULT hr = StringCchCatW(usernameDomain, USERNAME_DOMAIN_LEN, L"\\");
-        if (FAILED(hr))
-        {
-            return hr;
-        }
+            if (!GetEnvironmentVariableW(L"USERDOMAIN", usernameDomain, USERNAME_DOMAIN_LEN))
+            {
+                RETURN_LAST_ERROR_MSG("Failed to get USERDOMAIN.");
+            }
 
-        hr = StringCchCatW(usernameDomain, USERNAME_DOMAIN_LEN, username);
-        if (FAILED(hr))
-        {
-            return hr;
-        }
+            RETURN_IF_FAILED(StringCchCatW(usernameDomain, USERNAME_DOMAIN_LEN, L"\\"));
+            RETURN_IF_FAILED(StringCchCatW(usernameDomain, USERNAME_DOMAIN_LEN, username));
 
-        taskName = L"Autorun for ";
-        taskName += username;
-        return S_OK;
-    }
-
-    HRESULT ConnectTaskService(ITaskService** ppService)
-    {
-        AssertNonNullAndReturn(ppService);
-        *ppService = nullptr;
-
-        HRESULT hr = CoCreateInstance(
-            CLSID_TaskScheduler,
-            nullptr,
-            CLSCTX_INPROC_SERVER,
-            IID_ITaskService,
-            reinterpret_cast<void**>(ppService));
-        if (FAILED(hr))
-        {
-            return hr;
-        }
-
-        hr = (*ppService)->Connect(_variant_t(), _variant_t(), _variant_t(), _variant_t());
-        if (FAILED(hr))
-        {
-            (*ppService)->Release();
-            *ppService = nullptr;
-        }
-
-        return hr;
-    }
-
-    HRESULT GetOrCreateHutaoFolder(ITaskService* pService, ITaskFolder** ppTaskFolder)
-    {
-        AssertNonNullAndReturn(pService);
-        AssertNonNullAndReturn(ppTaskFolder);
-        *ppTaskFolder = nullptr;
-
-        HRESULT hr = pService->GetFolder(_bstr_t(L"\\Hutao"), ppTaskFolder);
-        if (SUCCEEDED(hr))
-        {
+            taskName = L"Autorun for ";
+            taskName += username;
             return S_OK;
         }
 
-        ITaskFolder* pRootFolder = nullptr;
-        hr = pService->GetFolder(_bstr_t(L"\\"), &pRootFolder);
-        if (FAILED(hr))
+        HRESULT ConnectTaskService(wil::com_ptr<ITaskService>& service)
         {
-            return hr;
+            RETURN_IF_FAILED(CoCreateInstance(
+                CLSID_TaskScheduler,
+                nullptr,
+                CLSCTX_INPROC_SERVER,
+                IID_PPV_ARGS(service.put())));
+
+            RETURN_IF_FAILED(service->Connect(_variant_t(), _variant_t(), _variant_t(), _variant_t()));
+            return S_OK;
         }
 
-        hr = pRootFolder->CreateFolder(_bstr_t(L"\\Hutao"), _variant_t(L""), ppTaskFolder);
-        pRootFolder->Release();
-        return hr;
-    }
-
-    HRESULT GetHutaoFolder(ITaskService* pService, ITaskFolder** ppTaskFolder)
-    {
-        AssertNonNullAndReturn(pService);
-        AssertNonNullAndReturn(ppTaskFolder);
-        *ppTaskFolder = nullptr;
-        return pService->GetFolder(_bstr_t(L"\\Hutao"), ppTaskFolder);
-    }
-
-    HRESULT InternalCreateAutoStartTaskForThisUser(bool runElevated, bool isDEBUG)
-    {
-        HRESULT hr = S_OK;
-        WCHAR usernameDomain[USERNAME_DOMAIN_LEN] = {};
-        WCHAR username[USERNAME_LEN] = {};
-        HutaoString taskName;
-        HutaoString actionPath;
-        HutaoString actionArguments;
-
-        hr = GetCurrentUserAndTaskName(usernameDomain, username, taskName);
-        if (FAILED(hr))
+        HRESULT GetOrCreateHutaoFolder(ITaskService* service, wil::com_ptr<ITaskFolder>& folder)
         {
-            return hr;
-        }
+            RETURN_HR_IF_NULL_MSG(E_POINTER, service, "The argument 'service' must not be null.");
 
-        if (!runElevated)
-        {
-            UINT32 packageFamilyNameLength = 0;
-            LONG packageResult = GetCurrentPackageFamilyName(&packageFamilyNameLength, nullptr);
-            if (packageResult == ERROR_INSUFFICIENT_BUFFER && packageFamilyNameLength > 0)
+            HRESULT hr = service->GetFolder(_bstr_t(L"\\Hutao"), folder.put());
+            if (SUCCEEDED(hr))
             {
-                std::vector<wchar_t> packageFamilyName(packageFamilyNameLength);
-                packageResult = GetCurrentPackageFamilyName(&packageFamilyNameLength, packageFamilyName.data());
-                if (packageResult == ERROR_SUCCESS)
-                {
-                    if (!packageFamilyName.empty() && packageFamilyName.back() == L'\0')
-                    {
-                        packageFamilyName.pop_back();
-                    }
+                return S_OK;
+            }
 
-                    actionPath = L"explorer.exe";
-                    actionArguments = HutaoString(L"shell:appsFolder\\") + HutaoString(packageFamilyName.data()) + L"!App";
+            wil::com_ptr<ITaskFolder> root;
+            RETURN_IF_FAILED(service->GetFolder(_bstr_t(L"\\"), root.put()));
+            RETURN_IF_FAILED(root->CreateFolder(_bstr_t(L"\\Hutao"), _variant_t(L""), folder.put()));
+            return S_OK;
+        }
+
+        HRESULT GetHutaoFolder(ITaskService* service, wil::com_ptr<ITaskFolder>& folder)
+        {
+            RETURN_HR_IF_NULL_MSG(E_POINTER, service, "The argument 'service' must not be null.");
+            RETURN_IF_FAILED(service->GetFolder(_bstr_t(L"\\Hutao"), folder.put()));
+            return S_OK;
+        }
+
+        HRESULT CreateAutoStartTask(bool runElevated, bool isDebug)
+        {
+            WCHAR usernameDomain[USERNAME_DOMAIN_LEN]{};
+            WCHAR username[USERNAME_LEN]{};
+            std::wstring taskName;
+            RETURN_IF_FAILED(GetCurrentUserAndTaskName(usernameDomain, username, taskName));
+
+            std::wstring actionPath;
+            std::wstring actionArguments;
+
+            if (!runElevated)
+            {
+                UINT32 packageFamilyNameLength = 0;
+                LONG packageResult = GetCurrentPackageFamilyName(&packageFamilyNameLength, nullptr);
+                if (packageResult == ERROR_INSUFFICIENT_BUFFER && packageFamilyNameLength > 0)
+                {
+                    std::wstring packageFamilyName(packageFamilyNameLength, L'\0');
+                    packageResult = GetCurrentPackageFamilyName(&packageFamilyNameLength, packageFamilyName.data());
+                    if (packageResult == ERROR_SUCCESS)
+                    {
+                        if (!packageFamilyName.empty() && packageFamilyName.back() == L'\0')
+                        {
+                            packageFamilyName.pop_back();
+                        }
+
+                        actionPath = L"explorer.exe";
+                        actionArguments = L"shell:appsFolder\\";
+                        actionArguments += packageFamilyName;
+                        actionArguments += L"!App";
+                    }
                 }
             }
-        }
 
-        if (actionPath.IsEmpty())
-        {
-            if (isDEBUG)
+            if (actionPath.empty())
             {
-                actionPath = GetWindowsAppsAliasPath(L"shdev.exe");
-            }
-            else
-            {
-                actionPath = GetWindowsAppsAliasPath(L"sh.exe");
-            }
-        }
-
-        ITaskService* pService = nullptr;
-        ITaskFolder* pTaskFolder = nullptr;
-        ITaskDefinition* pTask = nullptr;
-        IRegistrationInfo* pRegInfo = nullptr;
-        ITaskSettings* pSettings = nullptr;
-        ITriggerCollection* pTriggerCollection = nullptr;
-        IRegisteredTask* pRegisteredTask = nullptr;
-
-        hr = ConnectTaskService(&pService);
-        if (FAILED(hr))
-        {
-            goto LExit;
-        }
-
-        hr = GetOrCreateHutaoFolder(pService, &pTaskFolder);
-        if (FAILED(hr))
-        {
-            goto LExit;
-        }
-
-        {
-            IRegisteredTask* pExistingRegisteredTask = nullptr;
-            hr = pTaskFolder->GetTask(_bstr_t((LPCWSTR)taskName), &pExistingRegisteredTask);
-            if (SUCCEEDED(hr) && pExistingRegisteredTask)
-            {
-                hr = pExistingRegisteredTask->put_Enabled(VARIANT_TRUE);
-                pExistingRegisteredTask->Release();
-                goto LExit;
-            }
-        }
-
-        hr = pService->NewTask(0, &pTask);
-        if (FAILED(hr))
-        {
-            goto LExit;
-        }
-
-        hr = pTask->get_RegistrationInfo(&pRegInfo);
-        if (FAILED(hr))
-        {
-            goto LExit;
-        }
-
-        hr = pRegInfo->put_Author(_bstr_t(usernameDomain));
-        if (FAILED(hr))
-        {
-            goto LExit;
-        }
-
-        hr = pTask->get_Settings(&pSettings);
-        if (FAILED(hr))
-        {
-            goto LExit;
-        }
-
-        hr = pSettings->put_StartWhenAvailable(VARIANT_FALSE);
-        if (FAILED(hr))
-        {
-            goto LExit;
-        }
-        hr = pSettings->put_StopIfGoingOnBatteries(VARIANT_FALSE);
-        if (FAILED(hr))
-        {
-            goto LExit;
-        }
-        hr = pSettings->put_ExecutionTimeLimit(_bstr_t(L"PT0S"));
-        if (FAILED(hr))
-        {
-            goto LExit;
-        }
-        hr = pSettings->put_DisallowStartIfOnBatteries(VARIANT_FALSE);
-        if (FAILED(hr))
-        {
-            goto LExit;
-        }
-        hr = pSettings->put_Priority(4);
-        if (FAILED(hr))
-        {
-            goto LExit;
-        }
-
-        hr = pTask->get_Triggers(&pTriggerCollection);
-        if (FAILED(hr))
-        {
-            goto LExit;
-        }
-
-        {
-            ITrigger* pTrigger = nullptr;
-            ILogonTrigger* pLogonTrigger = nullptr;
-
-            hr = pTriggerCollection->Create(TASK_TRIGGER_LOGON, &pTrigger);
-            if (FAILED(hr))
-            {
-                goto LExit;
+                actionPath = GetWindowsAppsAliasPath(isDebug ? L"shdev.exe" : L"sh.exe");
             }
 
-            hr = pTrigger->QueryInterface(IID_ILogonTrigger, reinterpret_cast<void**>(&pLogonTrigger));
-            pTrigger->Release();
-            if (FAILED(hr))
+            wil::com_ptr<ITaskService> service;
+            RETURN_IF_FAILED(ConnectTaskService(service));
+
+            wil::com_ptr<ITaskFolder> taskFolder;
+            RETURN_IF_FAILED(GetOrCreateHutaoFolder(service.get(), taskFolder));
+
+            // If the task already exists, just make sure it is enabled.
             {
-                goto LExit;
+                wil::com_ptr<IRegisteredTask> existingTask;
+                if (SUCCEEDED(taskFolder->GetTask(_bstr_t(taskName.c_str()), existingTask.put())) && existingTask)
+                {
+                    return existingTask->put_Enabled(VARIANT_TRUE);
+                }
             }
 
-            hr = pLogonTrigger->put_Id(_bstr_t(L"Trigger1"));
-            if (SUCCEEDED(hr))
+            wil::com_ptr<ITaskDefinition> task;
+            RETURN_IF_FAILED(service->NewTask(0, task.put()));
+
+            wil::com_ptr<IRegistrationInfo> regInfo;
+            RETURN_IF_FAILED(task->get_RegistrationInfo(regInfo.put()));
+            RETURN_IF_FAILED(regInfo->put_Author(_bstr_t(usernameDomain)));
+
+            wil::com_ptr<ITaskSettings> settings;
+            RETURN_IF_FAILED(task->get_Settings(settings.put()));
+            RETURN_IF_FAILED(settings->put_StartWhenAvailable(VARIANT_FALSE));
+            RETURN_IF_FAILED(settings->put_StopIfGoingOnBatteries(VARIANT_FALSE));
+            RETURN_IF_FAILED(settings->put_ExecutionTimeLimit(_bstr_t(L"PT0S")));
+            RETURN_IF_FAILED(settings->put_DisallowStartIfOnBatteries(VARIANT_FALSE));
+            RETURN_IF_FAILED(settings->put_Priority(4));
+
             {
-                hr = pLogonTrigger->put_UserId(_bstr_t(usernameDomain));
+                wil::com_ptr<ITriggerCollection> triggerCollection;
+                RETURN_IF_FAILED(task->get_Triggers(triggerCollection.put()));
+
+                wil::com_ptr<ITrigger> trigger;
+                RETURN_IF_FAILED(triggerCollection->Create(TASK_TRIGGER_LOGON, trigger.put()));
+
+                wil::com_ptr<ILogonTrigger> logonTrigger;
+                RETURN_IF_FAILED(trigger->QueryInterface(IID_PPV_ARGS(logonTrigger.put())));
+                RETURN_IF_FAILED(logonTrigger->put_Id(_bstr_t(L"Trigger1")));
+                RETURN_IF_FAILED(logonTrigger->put_UserId(_bstr_t(usernameDomain)));
             }
 
-            pLogonTrigger->Release();
-            if (FAILED(hr))
             {
-                goto LExit;
-            }
-        }
+                wil::com_ptr<IActionCollection> actionCollection;
+                RETURN_IF_FAILED(task->get_Actions(actionCollection.put()));
 
-        {
-            IActionCollection* pActionCollection = nullptr;
-            IAction* pAction = nullptr;
-            IExecAction* pExecAction = nullptr;
+                wil::com_ptr<IAction> action;
+                RETURN_IF_FAILED(actionCollection->Create(TASK_ACTION_EXEC, action.put()));
 
-            hr = pTask->get_Actions(&pActionCollection);
-            if (FAILED(hr))
-            {
-                goto LExit;
+                wil::com_ptr<IExecAction> execAction;
+                RETURN_IF_FAILED(action->QueryInterface(IID_PPV_ARGS(execAction.put())));
+                RETURN_IF_FAILED(execAction->put_Path(_bstr_t(actionPath.c_str())));
+                if (!actionArguments.empty())
+                {
+                    RETURN_IF_FAILED(execAction->put_Arguments(_bstr_t(actionArguments.c_str())));
+                }
             }
 
-            hr = pActionCollection->Create(TASK_ACTION_EXEC, &pAction);
-            pActionCollection->Release();
-            if (FAILED(hr))
             {
-                goto LExit;
+                wil::com_ptr<IPrincipal> principal;
+                RETURN_IF_FAILED(task->get_Principal(principal.put()));
+                RETURN_IF_FAILED(principal->put_Id(_bstr_t(L"Principal1")));
+                RETURN_IF_FAILED(principal->put_UserId(_bstr_t(usernameDomain)));
+                RETURN_IF_FAILED(principal->put_LogonType(TASK_LOGON_INTERACTIVE_TOKEN));
+                RETURN_IF_FAILED(principal->put_RunLevel(runElevated ? TASK_RUNLEVEL_HIGHEST : TASK_RUNLEVEL_LUA));
             }
 
-            hr = pAction->QueryInterface(IID_IExecAction, reinterpret_cast<void**>(&pExecAction));
-            pAction->Release();
-            if (FAILED(hr))
-            {
-                goto LExit;
-            }
-
-            hr = pExecAction->put_Path(_bstr_t((LPCWSTR)actionPath));
-            if (SUCCEEDED(hr) && !actionArguments.IsEmpty())
-            {
-                hr = pExecAction->put_Arguments(_bstr_t((LPCWSTR)actionArguments));
-            }
-            pExecAction->Release();
-            if (FAILED(hr))
-            {
-                goto LExit;
-            }
-        }
-
-        {
-            IPrincipal* pPrincipal = nullptr;
-            hr = pTask->get_Principal(&pPrincipal);
-            if (FAILED(hr))
-            {
-                goto LExit;
-            }
-
-            hr = pPrincipal->put_Id(_bstr_t(L"Principal1"));
-            if (SUCCEEDED(hr))
-            {
-                hr = pPrincipal->put_UserId(_bstr_t(usernameDomain));
-            }
-            if (SUCCEEDED(hr))
-            {
-                hr = pPrincipal->put_LogonType(TASK_LOGON_INTERACTIVE_TOKEN);
-            }
-            if (SUCCEEDED(hr))
-            {
-                hr = pPrincipal->put_RunLevel(runElevated ? TASK_RUNLEVEL_HIGHEST : TASK_RUNLEVEL_LUA);
-            }
-
-            pPrincipal->Release();
-            if (FAILED(hr))
-            {
-                goto LExit;
-            }
-        }
-
-        {
             _variant_t fullAccessForEveryone = L"D:(A;;FA;;;WD)";
-            hr = pTaskFolder->RegisterTaskDefinition(
-                _bstr_t((LPCWSTR)taskName),
-                pTask,
+            wil::com_ptr<IRegisteredTask> registeredTask;
+            RETURN_IF_FAILED(taskFolder->RegisterTaskDefinition(
+                _bstr_t(taskName.c_str()),
+                task.get(),
                 TASK_CREATE_OR_UPDATE,
                 _variant_t(usernameDomain),
                 _variant_t(),
                 TASK_LOGON_INTERACTIVE_TOKEN,
                 fullAccessForEveryone,
-                &pRegisteredTask);
+                registeredTask.put()));
+
+            return S_OK;
         }
 
-    LExit:
-        if (pService)
+        HRESULT DeleteAutoStartTask()
         {
-            pService->Release();
-        }
-        if (pTaskFolder)
-        {
-            pTaskFolder->Release();
-        }
-        if (pTask)
-        {
-            pTask->Release();
-        }
-        if (pRegInfo)
-        {
-            pRegInfo->Release();
-        }
-        if (pSettings)
-        {
-            pSettings->Release();
-        }
-        if (pTriggerCollection)
-        {
-            pTriggerCollection->Release();
-        }
-        if (pRegisteredTask)
-        {
-            pRegisteredTask->Release();
-        }
+            WCHAR usernameDomain[USERNAME_DOMAIN_LEN]{};
+            WCHAR username[USERNAME_LEN]{};
+            std::wstring taskName;
+            RETURN_IF_FAILED(GetCurrentUserAndTaskName(usernameDomain, username, taskName));
 
-        return hr;
-    }
+            wil::com_ptr<ITaskService> service;
+            RETURN_IF_FAILED(ConnectTaskService(service));
 
-    HRESULT InternalDeleteAutoStartTaskForThisUser()
-    {
-        HRESULT hr = S_OK;
-        WCHAR usernameDomain[USERNAME_DOMAIN_LEN] = {};
-        WCHAR username[USERNAME_LEN] = {};
-        HutaoString taskName;
+            wil::com_ptr<ITaskFolder> taskFolder;
+            HRESULT hr = GetHutaoFolder(service.get(), taskFolder);
+            if (FAILED(hr))
+            {
+                if (hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) ||
+                    hr == HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND))
+                {
+                    return S_OK;
+                }
 
-        hr = GetCurrentUserAndTaskName(usernameDomain, username, taskName);
-        if (FAILED(hr))
-        {
+                return hr;
+            }
+
+            hr = taskFolder->DeleteTask(_bstr_t(taskName.c_str()), 0);
+            if (hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) ||
+                hr == HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND))
+            {
+                return S_OK;
+            }
+
             return hr;
         }
 
-        ITaskService* pService = nullptr;
-        ITaskFolder* pTaskFolder = nullptr;
-
-        hr = ConnectTaskService(&pService);
-        if (FAILED(hr))
+        HRESULT IsAutoStartTaskActive(BOOL* isActive)
         {
-            goto LExit;
-        }
+            RETURN_HR_IF_NULL_MSG(E_POINTER, isActive, "The argument 'isActive' must not be null.");
+            *isActive = FALSE;
 
-        hr = GetHutaoFolder(pService, &pTaskFolder);
-        if (FAILED(hr))
-        {
-            if (hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) || hr == HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND))
+            WCHAR usernameDomain[USERNAME_DOMAIN_LEN]{};
+            WCHAR username[USERNAME_LEN]{};
+            std::wstring taskName;
+            RETURN_IF_FAILED(GetCurrentUserAndTaskName(usernameDomain, username, taskName));
+
+            wil::com_ptr<ITaskService> service;
+            RETURN_IF_FAILED(ConnectTaskService(service));
+
+            wil::com_ptr<ITaskFolder> taskFolder;
+            HRESULT hr = GetHutaoFolder(service.get(), taskFolder);
+            if (FAILED(hr))
             {
-                hr = S_OK;
+                if (hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) ||
+                    hr == HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND))
+                {
+                    return S_OK;
+                }
+
+                return hr;
             }
-            goto LExit;
-        }
 
-        hr = pTaskFolder->DeleteTask(_bstr_t((LPCWSTR)taskName), 0);
-        if (hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) || hr == HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND))
-        {
-            hr = S_OK;
-        }
-
-    LExit:
-        if (pService)
-        {
-            pService->Release();
-        }
-        if (pTaskFolder)
-        {
-            pTaskFolder->Release();
-        }
-
-        return hr;
-    }
-
-    HRESULT InternalIsAutoStartTaskActiveForThisUser(BOOL* isActive)
-    {
-        AssertNonNullAndReturn(isActive);
-        *isActive = FALSE;
-
-        HRESULT hr = S_OK;
-        WCHAR usernameDomain[USERNAME_DOMAIN_LEN] = {};
-        WCHAR username[USERNAME_LEN] = {};
-        HutaoString taskName;
-        VARIANT_BOOL isEnabled = VARIANT_FALSE;
-
-        hr = GetCurrentUserAndTaskName(usernameDomain, username, taskName);
-        if (FAILED(hr))
-        {
-            return hr;
-        }
-
-        ITaskService* pService = nullptr;
-        ITaskFolder* pTaskFolder = nullptr;
-        IRegisteredTask* pExistingRegisteredTask = nullptr;
-
-        hr = ConnectTaskService(&pService);
-        if (FAILED(hr))
-        {
-            goto LExit;
-        }
-
-        hr = GetHutaoFolder(pService, &pTaskFolder);
-        if (FAILED(hr))
-        {
-            if (hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) || hr == HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND))
+            wil::com_ptr<IRegisteredTask> task;
+            hr = taskFolder->GetTask(_bstr_t(taskName.c_str()), task.put());
+            if (FAILED(hr))
             {
-                hr = S_OK;
+                if (hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) ||
+                    hr == HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND))
+                {
+                    return S_OK;
+                }
+
+                return hr;
             }
-            goto LExit;
+
+            VARIANT_BOOL enabled = VARIANT_FALSE;
+            RETURN_IF_FAILED(task->get_Enabled(&enabled));
+            *isActive = enabled == VARIANT_TRUE ? TRUE : FALSE;
+            return S_OK;
         }
 
-        hr = pTaskFolder->GetTask(_bstr_t((LPCWSTR)taskName), &pExistingRegisteredTask);
-        if (FAILED(hr))
+        HRESULT IsAutoStartTaskRunElevated(BOOL* isRunElevated)
         {
-            if (hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) || hr == HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND))
+            RETURN_HR_IF_NULL_MSG(E_POINTER, isRunElevated, "The argument 'isRunElevated' must not be null.");
+            *isRunElevated = FALSE;
+
+            WCHAR usernameDomain[USERNAME_DOMAIN_LEN]{};
+            WCHAR username[USERNAME_LEN]{};
+            std::wstring taskName;
+            RETURN_IF_FAILED(GetCurrentUserAndTaskName(usernameDomain, username, taskName));
+
+            wil::com_ptr<ITaskService> service;
+            RETURN_IF_FAILED(ConnectTaskService(service));
+
+            wil::com_ptr<ITaskFolder> taskFolder;
+            HRESULT hr = GetHutaoFolder(service.get(), taskFolder);
+            if (FAILED(hr))
             {
-                hr = S_OK;
+                if (hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) ||
+                    hr == HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND))
+                {
+                    return S_OK;
+                }
+
+                return hr;
             }
-            goto LExit;
-        }
 
-        hr = pExistingRegisteredTask->get_Enabled(&isEnabled);
-        if (SUCCEEDED(hr))
-        {
-            *isActive = isEnabled == VARIANT_TRUE ? TRUE : FALSE;
-        }
-
-    LExit:
-        if (pService)
-        {
-            pService->Release();
-        }
-        if (pTaskFolder)
-        {
-            pTaskFolder->Release();
-        }
-        if (pExistingRegisteredTask)
-        {
-            pExistingRegisteredTask->Release();
-        }
-
-        return hr;
-    }
-
-    HRESULT InternalIsAutoStartTaskRunElevatedForThisUser(BOOL* isRunElevated)
-    {
-        AssertNonNullAndReturn(isRunElevated);
-        *isRunElevated = FALSE;
-
-        HRESULT hr = S_OK;
-        WCHAR usernameDomain[USERNAME_DOMAIN_LEN] = {};
-        WCHAR username[USERNAME_LEN] = {};
-        HutaoString taskName;
-        TASK_RUNLEVEL_TYPE runLevel = TASK_RUNLEVEL_LUA;
-
-        hr = GetCurrentUserAndTaskName(usernameDomain, username, taskName);
-        if (FAILED(hr))
-        {
-            return hr;
-        }
-
-        ITaskService* pService = nullptr;
-        ITaskFolder* pTaskFolder = nullptr;
-        IRegisteredTask* pExistingRegisteredTask = nullptr;
-        ITaskDefinition* pDef = nullptr;
-        IPrincipal* pPrincipal = nullptr;
-
-        hr = ConnectTaskService(&pService);
-        if (FAILED(hr))
-        {
-            goto LExit;
-        }
-
-        hr = GetHutaoFolder(pService, &pTaskFolder);
-        if (FAILED(hr))
-        {
-            if (hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) || hr == HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND))
+            wil::com_ptr<IRegisteredTask> task;
+            hr = taskFolder->GetTask(_bstr_t(taskName.c_str()), task.put());
+            if (FAILED(hr))
             {
-                hr = S_OK;
+                if (hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) ||
+                    hr == HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND))
+                {
+                    return S_OK;
+                }
+
+                return hr;
             }
-            goto LExit;
-        }
 
-        hr = pTaskFolder->GetTask(_bstr_t((LPCWSTR)taskName), &pExistingRegisteredTask);
-        if (FAILED(hr))
-        {
-            if (hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) || hr == HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND))
-            {
-                hr = S_OK;
-            }
-            goto LExit;
-        }
+            wil::com_ptr<ITaskDefinition> definition;
+            RETURN_IF_FAILED(task->get_Definition(definition.put()));
 
-        hr = pExistingRegisteredTask->get_Definition(&pDef);
-        if (FAILED(hr))
-        {
-            goto LExit;
-        }
+            wil::com_ptr<IPrincipal> principal;
+            RETURN_IF_FAILED(definition->get_Principal(principal.put()));
 
-        hr = pDef->get_Principal(&pPrincipal);
-        if (FAILED(hr))
-        {
-            goto LExit;
-        }
-
-        hr = pPrincipal->get_RunLevel(&runLevel);
-        if (SUCCEEDED(hr))
-        {
+            TASK_RUNLEVEL_TYPE runLevel = TASK_RUNLEVEL_LUA;
+            RETURN_IF_FAILED(principal->get_RunLevel(&runLevel));
             *isRunElevated = runLevel == TASK_RUNLEVEL_HIGHEST ? TRUE : FALSE;
+            return S_OK;
         }
 
-    LExit:
-        if (pService)
+        HRESULT GetAutoStartTaskExecutablePath(WCHAR* buffer, DWORD cchBuffer)
         {
-            pService->Release();
-        }
-        if (pTaskFolder)
-        {
-            pTaskFolder->Release();
-        }
-        if (pExistingRegisteredTask)
-        {
-            pExistingRegisteredTask->Release();
-        }
-        if (pDef)
-        {
-            pDef->Release();
-        }
-        if (pPrincipal)
-        {
-            pPrincipal->Release();
-        }
+            RETURN_HR_IF_NULL_MSG(E_POINTER, buffer, "The argument 'buffer' must not be null.");
+            RETURN_HR_IF(E_INVALIDARG, cchBuffer == 0);
+            buffer[0] = L'\0';
 
-        return hr;
-    }
+            WCHAR usernameDomain[USERNAME_DOMAIN_LEN]{};
+            WCHAR username[USERNAME_LEN]{};
+            std::wstring taskName;
+            RETURN_IF_FAILED(GetCurrentUserAndTaskName(usernameDomain, username, taskName));
 
-    HRESULT InternalGetAutoStartTaskExecutablePathForThisUser(_Out_writes_z_(cchBuffer) WCHAR* buffer, DWORD cchBuffer)
-    {
-        AssertNonNullAndReturn(buffer);
-        if (cchBuffer == 0)
-        {
-            return E_INVALIDARG;
-        }
+            wil::com_ptr<ITaskService> service;
+            RETURN_IF_FAILED(ConnectTaskService(service));
 
-        buffer[0] = L'\0';
+            wil::com_ptr<ITaskFolder> taskFolder;
+            RETURN_IF_FAILED(GetHutaoFolder(service.get(), taskFolder));
 
-        HRESULT hr = S_OK;
-        WCHAR usernameDomain[USERNAME_DOMAIN_LEN] = {};
-        WCHAR username[USERNAME_LEN] = {};
-        HutaoString taskName;
+            wil::com_ptr<IRegisteredTask> task;
+            RETURN_IF_FAILED(taskFolder->GetTask(_bstr_t(taskName.c_str()), task.put()));
 
-        hr = GetCurrentUserAndTaskName(usernameDomain, username, taskName);
-        if (FAILED(hr))
-        {
+            wil::com_ptr<ITaskDefinition> definition;
+            RETURN_IF_FAILED(task->get_Definition(definition.put()));
+
+            wil::com_ptr<IActionCollection> actions;
+            RETURN_IF_FAILED(definition->get_Actions(actions.put()));
+
+            wil::com_ptr<IAction> action;
+            RETURN_IF_FAILED(actions->get_Item(1, action.put()));
+
+            wil::com_ptr<IExecAction> execAction;
+            RETURN_IF_FAILED(action->QueryInterface(IID_PPV_ARGS(execAction.put())));
+
+            BSTR path = nullptr;
+            RETURN_IF_FAILED(execAction->get_Path(&path));
+            RETURN_HR_IF(E_NOT_FOUND_HRESULT, path == nullptr);
+
+            HRESULT hr = StringCchCopyW(buffer, cchBuffer, path);
+            SysFreeString(path);
             return hr;
         }
 
-        ITaskService* pService = nullptr;
-        ITaskFolder* pTaskFolder = nullptr;
-        IRegisteredTask* pExistingRegisteredTask = nullptr;
-        ITaskDefinition* pDef = nullptr;
-        IActionCollection* pActions = nullptr;
-        IAction* pAction = nullptr;
-        IExecAction* pExecAction = nullptr;
-        BSTR bstrPath = nullptr;
+        struct CoApartment
+        {
+            HRESULT hr;
 
-        hr = ConnectTaskService(&pService);
-        if (FAILED(hr))
-        {
-            goto LExit;
-        }
+            CoApartment()
+                : hr(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))
+            {
+            }
 
-        hr = GetHutaoFolder(pService, &pTaskFolder);
-        if (FAILED(hr))
-        {
-            goto LExit;
-        }
+            ~CoApartment()
+            {
+                if (SUCCEEDED(hr))
+                {
+                    CoUninitialize();
+                }
+            }
 
-        hr = pTaskFolder->GetTask(_bstr_t((LPCWSTR)taskName), &pExistingRegisteredTask);
-        if (FAILED(hr))
-        {
-            goto LExit;
-        }
+            HRESULT Result() const
+            {
+                return hr == RPC_E_CHANGED_MODE ? S_OK : hr;
+            }
+        };
 
-        hr = pExistingRegisteredTask->get_Definition(&pDef);
-        if (FAILED(hr))
+        bool IsVersionGreaterOrEqual(
+            const HutaoPrivateWindowsVersion& version,
+            DWORD major,
+            DWORD minor,
+            DWORD build,
+            DWORD revision)
         {
-            goto LExit;
-        }
+            if (version.major != major)
+            {
+                return version.major > major;
+            }
 
-        hr = pDef->get_Actions(&pActions);
-        if (FAILED(hr))
-        {
-            goto LExit;
-        }
+            if (version.minor != minor)
+            {
+                return version.minor > minor;
+            }
 
-        hr = pActions->get_Item(1, &pAction);
-        if (FAILED(hr))
-        {
-            goto LExit;
-        }
+            if (version.build != build)
+            {
+                return version.build > build;
+            }
 
-        hr = pAction->QueryInterface(IID_IExecAction, reinterpret_cast<void**>(&pExecAction));
-        if (FAILED(hr))
-        {
-            goto LExit;
+            return version.revision >= revision;
         }
-
-        hr = pExecAction->get_Path(&bstrPath);
-        if (FAILED(hr))
-        {
-            goto LExit;
-        }
-
-        if (!bstrPath)
-        {
-            hr = E_NOT_FOUND;
-            goto LExit;
-        }
-
-        hr = StringCchCopyW(buffer, cchBuffer, bstrPath);
-
-    LExit:
-        if (bstrPath)
-        {
-            SysFreeString(bstrPath);
-        }
-        if (pService)
-        {
-            pService->Release();
-        }
-        if (pTaskFolder)
-        {
-            pTaskFolder->Release();
-        }
-        if (pExistingRegisteredTask)
-        {
-            pExistingRegisteredTask->Release();
-        }
-        if (pDef)
-        {
-            pDef->Release();
-        }
-        if (pActions)
-        {
-            pActions->Release();
-        }
-        if (pAction)
-        {
-            pAction->Release();
-        }
-        if (pExecAction)
-        {
-            pExecAction->Release();
-        }
-
-        return hr;
     }
-}
 
-HRESULT EnsureTaskSchedulerComInitialized(bool* shouldUninitialize)
-{
-    AssertNonNullAndReturn(shouldUninitialize);
-    *shouldUninitialize = false;
-
-    HRESULT hrInit = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    if (hrInit == RPC_E_CHANGED_MODE)
+    HRESULT __stdcall HutaoNative::MakeLoopbackSupport(IHutaoNativeLoopbackSupport** ppv)
     {
+        RETURN_HR_IF_NULL_MSG(E_POINTER, ppv, "The argument 'ppv' must not be null.");
+        *ppv = nullptr;
+        RETURN_IF_FAILED_MSG(Microsoft::WRL::Make<HutaoNativeLoopbackSupport>().CopyTo(ppv), "Failed to make HutaoNativeLoopbackSupport");
         return S_OK;
     }
 
-    if (FAILED(hrInit))
+    HRESULT __stdcall HutaoNative::MakeRegistryNotification(PCWSTR keyPath, IHutaoNativeRegistryNotification** ppv)
     {
-        return hrInit;
+        RETURN_HR_IF_NULL_MSG(E_POINTER, ppv, "The argument 'ppv' must not be null.");
+        RETURN_HR_IF_NULL_MSG(E_POINTER, keyPath, "The argument 'keyPath' must not be null.");
+        *ppv = nullptr;
+
+        std::wstring_view path{ keyPath };
+        const size_t separator = path.find(L'\\');
+        RETURN_HR_IF_MSG(E_INVALIDARG, separator == std::wstring_view::npos,
+            "The keyPath must start with a predefined key name and a '\\'.");
+
+        const std::wstring_view rootName = path.substr(0, separator);
+        const std::wstring subKey(path.substr(separator + 1));
+
+        HKEY rootKey = nullptr;
+        if (rootName == L"HKEY_CLASSES_ROOT")
+        {
+            rootKey = HKEY_CLASSES_ROOT;
+        }
+        else if (rootName == L"HKEY_CURRENT_USER")
+        {
+            rootKey = HKEY_CURRENT_USER;
+        }
+        else if (rootName == L"HKEY_LOCAL_MACHINE")
+        {
+            rootKey = HKEY_LOCAL_MACHINE;
+        }
+        else if (rootName == L"HKEY_USERS")
+        {
+            rootKey = HKEY_USERS;
+        }
+        else if (rootName == L"HKEY_CURRENT_CONFIG")
+        {
+            rootKey = HKEY_CURRENT_CONFIG;
+        }
+        else
+        {
+            RETURN_HR_MSG(E_INVALIDARG, "No predefined key matches the provided key name.");
+        }
+
+        RETURN_IF_FAILED_MSG(
+            Microsoft::WRL::Make<HutaoNativeRegistryNotification>(rootKey, subKey).CopyTo(ppv),
+            "Failed to make HutaoNativeRegistryNotification");
+        return S_OK;
     }
 
-    *shouldUninitialize = true;
-    return S_OK;
-}
-
-HRESULT __stdcall HutaoNative::MakeLoopbackSupport(IHutaoNativeLoopbackSupport** ppv)
-{
-    AssertNonNullAndReturn(ppv);
-
-    hutao::com_ptr<IHutaoNativeLoopbackSupport> support = hutao::make_com_ptr<HutaoNativeLoopbackSupport>();
-    *ppv = support.detach();
-
-    return S_OK;
-}
-
-HRESULT __stdcall HutaoNative::MakeRegistryNotification(PCWSTR keyPath, IHutaoNativeRegistryNotification** ppv)
-{
-    AssertNonNullAndReturn(ppv);
-
-    hutao::com_ptr<IHutaoNativeRegistryNotification> notify = hutao::make_com_ptr<HutaoNativeRegistryNotification>(keyPath);
-    *ppv = notify.detach();
-
-    return S_OK;
-}
-
-HRESULT __stdcall HutaoNative::MakeWindowSubclass(HWND hWnd, HutaoNativeWindowSubclassCallback callback, GCHandle userData, IHutaoNativeWindowSubclass** ppv)
-{
-    AssertNonNullAndReturn(ppv);
-
-    // Convert GCHandle to LONG_PTR for constructor
-    LONG_PTR userDataPtr = static_cast<LONG_PTR>(userData);
-
-    // Pass the callback structure directly, not the function pointer
-    hutao::com_ptr<IHutaoNativeWindowSubclass> subclass = hutao::make_com_ptr<HutaoNativeWindowSubclass>(hWnd, callback, userDataPtr);
-    *ppv = subclass.detach();
-
-    return S_OK;
-}
-
-HRESULT __stdcall HutaoNative::MakeWindowNonRude(HWND hWnd, IHutaoNativeWindowNonRude** ppv)
-{
-    AssertNonNullAndReturn(ppv);
-
-    hutao::com_ptr<IHutaoNativeWindowNonRude> nonRude = hutao::make_com_ptr<HutaoNativeWindowNonRude>(hWnd);
-    *ppv = nonRude.detach();
-
-    return S_OK;
-}
-
-// IHutaoNative2 methods
-HRESULT __stdcall HutaoNative::MakeDeviceCapabilities(IHutaoNativeDeviceCapabilities** ppv)
-{
-    AssertNonNullAndReturn(ppv);
-
-    hutao::com_ptr<IHutaoNativeDeviceCapabilities> capabilities = hutao::make_com_ptr<HutaoNativeDeviceCapabilities>();
-    *ppv = capabilities.detach();
-
-    return S_OK;
-}
-
-HRESULT __stdcall HutaoNative::MakePhysicalDrive(IHutaoNativePhysicalDrive** ppv)
-{
-    AssertNonNullAndReturn(ppv);
-
-    hutao::com_ptr<IHutaoNativePhysicalDrive> physicalDrive = hutao::make_com_ptr<HutaoNativePhysicalDrive>();
-    *ppv = physicalDrive.detach();
-
-    return S_OK;
-}
-
-HRESULT __stdcall HutaoNative::MakeLogicalDrive(IHutaoNativeLogicalDrive** ppv)
-{
-    AssertNonNullAndReturn(ppv);
-
-    hutao::com_ptr<IHutaoNativeLogicalDrive> logicalDrive = hutao::make_com_ptr<HutaoNativeLogicalDrive>();
-    *ppv = logicalDrive.detach();
-
-    return S_OK;
-}
-
-// IHutaoNative3 methods
-HRESULT __stdcall HutaoNative::MakeInputLowLevelKeyboardSource(IHutaoNativeInputLowLevelKeyboardSource** ppv)
-{
-    AssertNonNullAndReturn(ppv);
-
-    hutao::com_ptr<IHutaoNativeInputLowLevelKeyboardSource> source = hutao::make_com_ptr<HutaoNativeInputLowLevelKeyboardSource>();
-    *ppv = source.detach();
-
-    return S_OK;
-}
-
-// IHutaoNative4 methods
-HRESULT __stdcall HutaoNative::MakeFileSystem(IHutaoNativeFileSystem** ppv)
-{
-    AssertNonNullAndReturn(ppv);
-
-    hutao::com_ptr<IHutaoNativeFileSystem> fileSystem = hutao::make_com_ptr<HutaoNativeFileSystem>();
-    *ppv = fileSystem.detach();
-
-    return S_OK;
-}
-
-// IHutaoNative5 methods
-HRESULT __stdcall HutaoNative::MakeNotifyIcon(PCWSTR iconPath, GUID* id, IHutaoNativeNotifyIcon** ppv)
-{
-    AssertNonNullAndReturn(ppv);
-
-    // Pass iconPath to constructor
-    hutao::com_ptr<IHutaoNativeNotifyIcon> notifyIcon = hutao::make_com_ptr<HutaoNativeNotifyIcon>(iconPath);
-    *ppv = notifyIcon.detach();
-
-    // Mark unused parameter to avoid warning
-    (void)id;
-
-    return S_OK;
-}
-
-// IHutaoNative6 methods
-HRESULT __stdcall HutaoNative::MakeHotKeyAction(HutaoNativeHotKeyActionKind kind, HutaoNativeHotKeyActionCallback callback, GCHandle userData, IHutaoNativeHotKeyAction** ppv)
-{
-    AssertNonNullAndReturn(ppv);
-
-    hutao::com_ptr<IHutaoNativeHotKeyAction> hotKeyAction = hutao::make_com_ptr<HutaoNativeHotKeyAction>(kind, callback, userData);
-    *ppv = hotKeyAction.detach();
-
-    return S_OK;
-}
-
-// IHutaoNative7 methods
-HRESULT __stdcall HutaoNative::MakeProcess(HutaoNativeProcessStartInfo info, IHutaoNativeProcess** ppv)
-{
-    AssertNonNullAndReturn(ppv);
-
-    hutao::com_ptr<IHutaoNativeProcess> process = hutao::make_com_ptr<HutaoNativeProcess>(info);
-    *ppv = process.detach();
-
-    // Mark unused parameter to avoid warning
-    (void)info;
-
-    return S_OK;
-}
-
-static bool IsVersionGreaterOrEqual(
-    const HutaoPrivateWindowsVersion& v,
-    DWORD major,
-    DWORD minor,
-    DWORD build,
-    DWORD revision)
-{
-    if (v.major != major)
-        return v.major > major;
-
-    if (v.minor != minor)
-        return v.minor > minor;
-
-    if (v.build != build)
-        return v.build > build;
-
-    return v.revision >= revision;
-}
-
-// IHutaoNativePrivate methods
-HRESULT __stdcall HutaoNative::IsCurrentWindowsVersionSupported(BOOL* isSupported)
-{
-    AssertNonNullAndReturn(isSupported);
-
-    HutaoPrivateWindowsVersion winver{};
-    HRESULT hr = GetWindowsVersion(&winver);
-    if (FAILED(hr))
+    HRESULT __stdcall HutaoNative::MakeWindowSubclass(
+        HWND hWnd,
+        HutaoNativeWindowSubclassCallback callback,
+        GCHandle userData,
+        IHutaoNativeWindowSubclass** ppv)
     {
-        return hr;
+        RETURN_HR_IF_NULL_MSG(E_POINTER, callback, "The argument 'callback' must not be null.");
+        RETURN_HR_IF_NULL_MSG(E_POINTER, ppv, "The argument 'ppv' must not be null.");
+        *ppv = nullptr;
+
+        RETURN_IF_FAILED_MSG(
+            Microsoft::WRL::Make<HutaoNativeWindowSubclass>(hWnd, callback, userData).CopyTo(ppv),
+            "Failed to make HutaoNativeWindowSubclass");
+        return S_OK;
     }
 
-    const DWORD targetMajor = 10;
-    const DWORD targetMinor = 0;
-    const DWORD targetBuild = 19045;
-    const DWORD targetRevision = 5371;
+    HRESULT __stdcall HutaoNative::MakeWindowNonRude(HWND hWnd, IHutaoNativeWindowNonRude** ppv)
+    {
+        RETURN_HR_IF_NULL_MSG(E_POINTER, ppv, "The argument 'ppv' must not be null.");
+        *ppv = nullptr;
+        RETURN_IF_FAILED_MSG(Microsoft::WRL::Make<HutaoNativeWindowNonRude>(hWnd).CopyTo(ppv), "Failed to make HutaoNativeWindowNonRude");
+        return S_OK;
+    }
 
-    *isSupported = IsVersionGreaterOrEqual(
-        winver,
-        targetMajor,
-        targetMinor,
-        targetBuild,
-        targetRevision)
-        ? TRUE
-        : FALSE;
+    HRESULT __stdcall HutaoNative::MakeDeviceCapabilities(IHutaoNativeDeviceCapabilities** ppv)
+    {
+        RETURN_HR_IF_NULL_MSG(E_POINTER, ppv, "The argument 'ppv' must not be null.");
+        *ppv = nullptr;
+        RETURN_IF_FAILED_MSG(Microsoft::WRL::Make<HutaoNativeDeviceCapabilities>().CopyTo(ppv), "Failed to make HutaoNativeDeviceCapabilities");
+        return S_OK;
+    }
 
-    return S_OK;
+    HRESULT __stdcall HutaoNative::MakePhysicalDrive(IHutaoNativePhysicalDrive** ppv)
+    {
+        RETURN_HR_IF_NULL_MSG(E_POINTER, ppv, "The argument 'ppv' must not be null.");
+        *ppv = nullptr;
+        RETURN_IF_FAILED_MSG(Microsoft::WRL::Make<HutaoNativePhysicalDrive>().CopyTo(ppv), "Failed to make HutaoNativePhysicalDrive");
+        return S_OK;
+    }
+
+    HRESULT __stdcall HutaoNative::MakeLogicalDrive(IHutaoNativeLogicalDrive** ppv)
+    {
+        RETURN_HR_IF_NULL_MSG(E_POINTER, ppv, "The argument 'ppv' must not be null.");
+        *ppv = nullptr;
+        RETURN_IF_FAILED_MSG(Microsoft::WRL::Make<HutaoNativeLogicalDrive>().CopyTo(ppv), "Failed to make HutaoNativeLogicalDrive");
+        return S_OK;
+    }
+
+    HRESULT __stdcall HutaoNative::MakeInputLowLevelKeyboardSource(IHutaoNativeInputLowLevelKeyboardSource** ppv)
+    {
+        RETURN_HR_IF_NULL_MSG(E_POINTER, ppv, "The argument 'ppv' must not be null.");
+        *ppv = nullptr;
+        RETURN_IF_FAILED_MSG(
+            Microsoft::WRL::Make<HutaoNativeInputLowLevelKeyboardSource>().CopyTo(ppv),
+            "Failed to make HutaoNativeInputLowLevelKeyboardSource");
+        return S_OK;
+    }
+
+    HRESULT __stdcall HutaoNative::MakeFileSystem(IHutaoNativeFileSystem** ppv)
+    {
+        RETURN_HR_IF_NULL_MSG(E_POINTER, ppv, "The argument 'ppv' must not be null.");
+        *ppv = nullptr;
+        RETURN_IF_FAILED_MSG(Microsoft::WRL::Make<HutaoNativeFileSystem>().CopyTo(ppv), "Failed to make HutaoNativeFileSystem");
+        return S_OK;
+    }
+
+    HRESULT __stdcall HutaoNative::MakeNotifyIcon(PCWSTR iconPath, GUID* id, IHutaoNativeNotifyIcon** ppv)
+    {
+        RETURN_HR_IF_NULL_MSG(E_POINTER, ppv, "The argument 'ppv' must not be null.");
+        RETURN_HR_IF_NULL_MSG(E_POINTER, id, "The argument 'id' must not be null.");
+        *ppv = nullptr;
+
+        HRESULT result = S_OK;
+        auto notifyIcon = Microsoft::WRL::Make<HutaoNativeNotifyIcon>(iconPath, *id, &result);
+        RETURN_IF_FAILED_MSG(result, "The constructor of HutaoNativeNotifyIcon failed");
+        RETURN_IF_FAILED_MSG(notifyIcon.CopyTo(ppv), "Failed to make HutaoNativeNotifyIcon");
+        return S_OK;
+    }
+
+    HRESULT __stdcall HutaoNative::MakeHotKeyAction(
+        HutaoNativeHotKeyActionKind kind,
+        HutaoNativeHotKeyActionCallback callback,
+        GCHandle userData,
+        IHutaoNativeHotKeyAction** ppv)
+    {
+        RETURN_HR_IF_NULL_MSG(E_POINTER, ppv, "The argument 'ppv' must not be null.");
+        *ppv = nullptr;
+
+        HRESULT result = S_OK;
+        auto hotKeyAction = Microsoft::WRL::Make<HutaoNativeHotKeyAction>(kind, callback, userData, &result);
+        RETURN_IF_FAILED_MSG(result, "The constructor of HutaoNativeHotKeyAction failed");
+        RETURN_IF_FAILED_MSG(hotKeyAction.CopyTo(ppv), "Failed to make HutaoNativeHotKeyAction");
+        return S_OK;
+    }
+
+    HRESULT __stdcall HutaoNative::MakeProcess(HutaoNativeProcessStartInfo info, IHutaoNativeProcess** ppv)
+    {
+        RETURN_HR_IF_NULL_MSG(E_POINTER, ppv, "The argument 'ppv' must not be null.");
+        *ppv = nullptr;
+        RETURN_IF_FAILED_MSG(Microsoft::WRL::Make<HutaoNativeProcess>(info).CopyTo(ppv), "Failed to make HutaoNativeProcess");
+        return S_OK;
+    }
+
+    HRESULT __stdcall HutaoNative::IsCurrentWindowsVersionSupported(BOOL* isSupported)
+    {
+        RETURN_HR_IF_NULL_MSG(E_POINTER, isSupported, "The argument 'isSupported' must not be null.");
+
+        HutaoPrivateWindowsVersion version{};
+        RETURN_IF_FAILED(GetWindowsVersion(&version));
+
+        *isSupported = IsVersionGreaterOrEqual(version, 10, 0, 19045, 5371) ? TRUE : FALSE;
+        return S_OK;
+    }
+
+    HRESULT __stdcall HutaoNative::GetWindowsVersion(HutaoPrivateWindowsVersion* pVersion)
+    {
+        RETURN_HR_IF_NULL_MSG(E_POINTER, pVersion, "The argument 'pVersion' must not be null.");
+
+        wil::unique_hkey key;
+        RETURN_IF_FAILED_MSG(
+            wil::reg::open_unique_key_nothrow(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", key),
+            "Failed to open registry key");
+
+        RETURN_IF_FAILED_MSG(
+            wil::reg::get_value_dword_nothrow(key.get(), L"CurrentMajorVersionNumber", &pVersion->major),
+            "Failed to get registry value");
+        RETURN_IF_FAILED_MSG(
+            wil::reg::get_value_dword_nothrow(key.get(), L"CurrentMinorVersionNumber", &pVersion->minor),
+            "Failed to get registry value");
+
+        wil::unique_cotaskmem_string buildNumber;
+        RETURN_IF_FAILED_MSG(
+            wil::reg::get_value_string_nothrow(key.get(), L"CurrentBuildNumber", buildNumber),
+            "Failed to get registry value");
+
+        try
+        {
+            pVersion->build = static_cast<UINT>(std::stoul(buildNumber.get()));
+        }
+        catch (const std::exception&)
+        {
+            RETURN_HR_MSG(E_FAIL, "Failed to convert the build number.");
+        }
+
+        RETURN_IF_FAILED_MSG(
+            wil::reg::get_value_dword_nothrow(key.get(), L"UBR", &pVersion->revision),
+            "Failed to get registry value");
+
+        return S_OK;
+    }
+
+    HRESULT __stdcall HutaoNative::ShowErrorMessage(PCWSTR title, PCWSTR message)
+    {
+        RETURN_HR_IF_NULL_MSG(E_POINTER, title, "The argument 'title' must not be null.");
+        RETURN_HR_IF_NULL_MSG(E_POINTER, message, "The argument 'message' must not be null.");
+
+        if (MessageBoxExW(nullptr, message, title, MB_OK | MB_ICONERROR | MB_TASKMODAL | MB_SETFOREGROUND | MB_TOPMOST, 0) == 0)
+        {
+            RETURN_LAST_ERROR_MSG("Failed to show the message box.");
+        }
+
+        return S_OK;
+    }
+
+    HRESULT __stdcall HutaoNative::ExchangeGameUidForIdentifier1820(PCWSTR gameUid, byte* identifier)
+    {
+        RETURN_HR_IF_MSG(E_INVALIDARG, gameUid == nullptr || *gameUid == L'\0',
+            "The argument 'gameUid' must not be null or empty.");
+        RETURN_HR_IF_NULL_MSG(E_POINTER, identifier, "The argument 'identifier' must not be null.");
+
+        const size_t length = wcslen(gameUid);
+        RETURN_HR_IF_MSG(E_INVALIDARG, length < 9, "Game Uid must be at least 9 characters long.");
+
+        std::wstring value(gameUid);
+        for (wchar_t& ch : value)
+        {
+            const int random = rand();
+            const WORD key = static_cast<WORD>(((static_cast<BYTE>(random + random / 255) << 8) | 0x9B));
+            ch = static_cast<wchar_t>(_rotr16(static_cast<WORD>(ch) ^ key, 12));
+        }
+
+        memcpy(identifier, value.data(), length * sizeof(wchar_t));
+        return S_OK;
+    }
+
+    HRESULT __stdcall HutaoNative::IsAutoStartTaskActiveForThisUser(BOOL* isActive)
+    {
+        CoApartment coInit;
+        RETURN_IF_FAILED(coInit.Result());
+        return IsAutoStartTaskActive(isActive);
+    }
+
+    HRESULT __stdcall HutaoNative::CreateAutoStartTaskForThisUser(BOOL runElevated, BOOL isDEBUG)
+    {
+        CoApartment coInit;
+        RETURN_IF_FAILED(coInit.Result());
+        return CreateAutoStartTask(runElevated == TRUE, isDEBUG == TRUE);
+    }
+
+    HRESULT __stdcall HutaoNative::DeleteAutoStartTaskForThisUser()
+    {
+        CoApartment coInit;
+        RETURN_IF_FAILED(coInit.Result());
+        return DeleteAutoStartTask();
+    }
+
+    HRESULT __stdcall HutaoNative::IsAutoStartTaskRunElevatedForThisUser(BOOL* isRunElevated)
+    {
+        CoApartment coInit;
+        RETURN_IF_FAILED(coInit.Result());
+        return IsAutoStartTaskRunElevated(isRunElevated);
+    }
+
+    HRESULT __stdcall HutaoNative::GetAutoStartTaskExecutablePathForThisUser(WCHAR* buffer, DWORD cchBuffer)
+    {
+        CoApartment coInit;
+        RETURN_IF_FAILED(coInit.Result());
+        return GetAutoStartTaskExecutablePath(buffer, cchBuffer);
+    }
 }
 
-HRESULT __stdcall HutaoNative::GetWindowsVersion(HutaoPrivateWindowsVersion* pv)
-{
-    AssertNonNullAndReturn(pv);
-
-    using RtlGetVersionPtr = NTSTATUS(NTAPI*)(PRTL_OSVERSIONINFOW);
-
-    HMODULE hNtdll = GetModuleHandleW(L"ntdll.dll");
-    auto pRtlGetVersion = reinterpret_cast<RtlGetVersionPtr>(GetProcAddress(hNtdll, "RtlGetVersion"));
-    if (!pRtlGetVersion)
-    {
-        return HRESULT_FROM_WIN32(GetLastError());
-    }
-
-    RTL_OSVERSIONINFOW info{};
-    info.dwOSVersionInfoSize = sizeof(info);
-
-    NTSTATUS status = pRtlGetVersion(&info);
-    if (!NT_SUCCESS(status))
-    {
-        return HRESULT_FROM_NT(status);
-    }
-
-    pv->major = info.dwMajorVersion;
-    pv->minor = info.dwMinorVersion;
-    pv->build = info.dwBuildNumber;
-
-    // 获取 revision (UBR)
-    DWORD ubr = 0;
-    DWORD size = sizeof(ubr);
-
-    if (RegGetValueW(
-        HKEY_LOCAL_MACHINE,
-        L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion",
-        L"UBR",
-        RRF_RT_REG_DWORD,
-        nullptr,
-        &ubr,
-        &size) == ERROR_SUCCESS)
-    {
-        pv->revision = ubr;
-    }
-    else
-    {
-        pv->revision = 0;
-    }
-
-    return S_OK;
-}
-
-HRESULT __stdcall HutaoNative::ShowErrorMessage(PCWSTR title, PCWSTR message)
-{
-    AssertNonNullAndReturn(title);
-    AssertNonNullAndReturn(message);
-
-    // Show message box
-    int result = MessageBoxW(
-        nullptr,           // No parent window
-        message,           // Message text
-        title,             // Title
-        MB_OK | MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST
-    );
-
-    // MessageBoxW returns IDOK (1) when user clicks OK button
-    // We always return S_OK because message box was shown successfully
-    return S_OK;
-}
-
-// IHutaoPrivate2 methods
-HRESULT __stdcall HutaoNative::ExchangeGameUidForIdentifier1820(PCWSTR gameUid, byte* identifier)
-{
-    AssertNonNullAndReturn(gameUid);
-    AssertNonNullAndReturn(identifier);
-
-    // Calculate string length (excluding null terminator)
-    size_t length = 0;
-    while (gameUid[length] != L'\0')
-    {
-        length++;
-    }
-
-    // Copy string to output buffer as UTF-16 byte sequence
-    // Each character is 2 bytes (wchar_t)
-    size_t byteCount = length * sizeof(wchar_t);
-    memcpy(identifier, gameUid, byteCount);
-
-    return S_OK;
-}
-
-// IHutaoPrivate3 methods
-HRESULT __stdcall HutaoNative::IsAutoStartTaskActiveForThisUser(BOOL* isActive)
-{
-    AssertNonNullAndReturn(isActive);
-
-    bool shouldUninitialize = false;
-    HRESULT hr = EnsureTaskSchedulerComInitialized(&shouldUninitialize);
-    if (FAILED(hr))
-    {
-        return hr;
-    }
-
-    hr = InternalIsAutoStartTaskActiveForThisUser(isActive);
-    if (shouldUninitialize)
-    {
-        CoUninitialize();
-    }
-
-    return hr;
-}
-
-HRESULT __stdcall HutaoNative::CreateAutoStartTaskForThisUser(BOOL runElevated, BOOL isDEBUG)
-{
-    bool shouldUninitialize = false;
-    HRESULT hr = EnsureTaskSchedulerComInitialized(&shouldUninitialize);
-    if (FAILED(hr))
-    {
-        return hr;
-    }
-
-    hr = InternalCreateAutoStartTaskForThisUser(runElevated == TRUE, isDEBUG == TRUE);
-    if (shouldUninitialize)
-    {
-        CoUninitialize();
-    }
-
-    return hr;
-}
-
-HRESULT __stdcall HutaoNative::DeleteAutoStartTaskForThisUser()
-{
-    bool shouldUninitialize = false;
-    HRESULT hr = EnsureTaskSchedulerComInitialized(&shouldUninitialize);
-    if (FAILED(hr))
-    {
-        return hr;
-    }
-
-    hr = InternalDeleteAutoStartTaskForThisUser();
-    if (shouldUninitialize)
-    {
-        CoUninitialize();
-    }
-
-    return hr;
-}
-
-HRESULT __stdcall HutaoNative::IsAutoStartTaskRunElevatedForThisUser(BOOL* isRunElevated)
-{
-    AssertNonNullAndReturn(isRunElevated);
-
-    bool shouldUninitialize = false;
-    HRESULT hr = EnsureTaskSchedulerComInitialized(&shouldUninitialize);
-    if (FAILED(hr))
-    {
-        return hr;
-    }
-
-    hr = InternalIsAutoStartTaskRunElevatedForThisUser(isRunElevated);
-    if (shouldUninitialize)
-    {
-        CoUninitialize();
-    }
-
-    return hr;
-}
-
-HRESULT __stdcall HutaoNative::GetAutoStartTaskExecutablePathForThisUser(WCHAR* buffer, DWORD cchBuffer)
-{
-    AssertNonNullAndReturn(buffer);
-    if (cchBuffer == 0)
-    {
-        return E_INVALIDARG;
-    }
-
-    bool shouldUninitialize = false;
-    HRESULT hr = EnsureTaskSchedulerComInitialized(&shouldUninitialize);
-    if (FAILED(hr))
-    {
-        return hr;
-    }
-
-    hr = InternalGetAutoStartTaskExecutablePathForThisUser(buffer, cchBuffer);
-    if (shouldUninitialize)
-    {
-        CoUninitialize();
-    }
-
-    return hr;
-}

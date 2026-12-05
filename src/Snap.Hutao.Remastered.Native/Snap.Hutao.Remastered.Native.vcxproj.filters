@@ -51,7 +51,16 @@
     <ClCompile Include="dllmain.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
-    <ClCompile Include="ProcessUtils.cpp">
+    <ClCompile Include="HutaoNativeExports.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="pch.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="DllInjectionUtils.cpp">
+      <Filter>源文件\utils</Filter>
+    </ClCompile>
+    <ClCompile Include="HookUtils.cpp">
       <Filter>源文件\utils</Filter>
     </ClCompile>
     <ClCompile Include="MemoryUtils.cpp">
@@ -60,37 +69,19 @@
     <ClCompile Include="PrivilegeUtils.cpp">
       <Filter>源文件\utils</Filter>
     </ClCompile>
-    <ClCompile Include="HookUtils.cpp">
+    <ClCompile Include="ProcessUtils.cpp">
       <Filter>源文件\utils</Filter>
     </ClCompile>
     <ClCompile Include="StringUtils.cpp">
       <Filter>源文件\utils</Filter>
     </ClCompile>
-    <ClCompile Include="IHutaoNative.cpp">
-      <Filter>源文件\core\interfaces</Filter>
+    <ClCompile Include="WindowUtils.cpp">
+      <Filter>源文件\utils</Filter>
     </ClCompile>
-    <ClCompile Include="HutaoString.cpp">
+    <ClCompile Include="FrameworkTheming.cpp">
       <Filter>源文件\core\impl</Filter>
-    </ClCompile>
-    <ClCompile Include="IHutaoNativeLoopbackSupport.cpp">
-      <Filter>源文件\core\interfaces</Filter>
-    </ClCompile>
-    <ClCompile Include="HutaoNativeLoopbackSupport.cpp">
-      <Filter>源文件\core\impl</Filter>
-    </ClCompile>
-    <ClCompile Include="IHutaoString.cpp">
-      <Filter>源文件\core\interfaces</Filter>
     </ClCompile>
     <ClCompile Include="HutaoNative.cpp">
-      <Filter>源文件\core\impl</Filter>
-    </ClCompile>
-    <ClCompile Include="HutaoNativeRegistryNotification.cpp">
-      <Filter>源文件\core\impl</Filter>
-    </ClCompile>
-    <ClCompile Include="WilCallbacksManager.cpp">
-      <Filter>源文件\core\internal</Filter>
-    </ClCompile>
-    <ClCompile Include="HutaoNativeProcess.cpp">
       <Filter>源文件\core\impl</Filter>
     </ClCompile>
     <ClCompile Include="HutaoNativeDeviceCapabilities.cpp">
@@ -108,48 +99,54 @@
     <ClCompile Include="HutaoNativeLogicalDrive.cpp">
       <Filter>源文件\core\impl</Filter>
     </ClCompile>
+    <ClCompile Include="HutaoNativeLoopbackSupport.cpp">
+      <Filter>源文件\core\impl</Filter>
+    </ClCompile>
     <ClCompile Include="HutaoNativeNotifyIcon.cpp">
       <Filter>源文件\core\impl</Filter>
     </ClCompile>
     <ClCompile Include="HutaoNativePhysicalDrive.cpp">
       <Filter>源文件\core\impl</Filter>
     </ClCompile>
-    <ClCompile Include="HutaoNativeWindowSubclass.cpp">
+    <ClCompile Include="HutaoNativeProcess.cpp">
+      <Filter>源文件\core\impl</Filter>
+    </ClCompile>
+    <ClCompile Include="HutaoNativeRegistryNotification.cpp">
       <Filter>源文件\core\impl</Filter>
     </ClCompile>
     <ClCompile Include="HutaoNativeWindowNonRude.cpp">
       <Filter>源文件\core\impl</Filter>
     </ClCompile>
-    <ClCompile Include="WindowUtils.cpp">
-      <Filter>源文件\utils</Filter>
+    <ClCompile Include="HutaoNativeWindowSubclass.cpp">
+      <Filter>源文件\core\impl</Filter>
     </ClCompile>
-    <ClCompile Include="DllInjectionUtils.cpp">
-      <Filter>源文件\utils</Filter>
+    <ClCompile Include="HutaoString.cpp">
+      <Filter>源文件\core\impl</Filter>
     </ClCompile>
     <ClCompile Include="HotKeyCallbackManager.cpp">
       <Filter>源文件\core\internal</Filter>
     </ClCompile>
-    <ClCompile Include="HutaoNativeExports.cpp">
-      <Filter>源文件</Filter>
-    </ClCompile>
-    <ClCompile Include="Error.cpp">
-      <Filter>源文件</Filter>
-    </ClCompile>
-    <ClCompile Include="pch.cpp">
-      <Filter>源文件</Filter>
-    </ClCompile>
-    <ClCompile Include="HutaoAString.cpp">
-      <Filter>源文件\core\impl</Filter>
+    <ClCompile Include="WilCallbacksManager.cpp">
+      <Filter>源文件\core\internal</Filter>
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="dllmain.h">
       <Filter>头文件</Filter>
     </ClInclude>
-    <ClInclude Include="Types.h">
+    <ClInclude Include="HutaoNativeExports.h">
       <Filter>头文件</Filter>
     </ClInclude>
-    <ClInclude Include="ProcessUtils.h">
+    <ClInclude Include="pch.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="types.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="DllInjectionUtils.h">
+      <Filter>头文件\utils</Filter>
+    </ClInclude>
+    <ClInclude Include="HookUtils.h">
       <Filter>头文件\utils</Filter>
     </ClInclude>
     <ClInclude Include="MemoryUtils.h">
@@ -158,107 +155,53 @@
     <ClInclude Include="PrivilegeUtils.h">
       <Filter>头文件\utils</Filter>
     </ClInclude>
-    <ClInclude Include="HookUtils.h">
+    <ClInclude Include="ProcessUtils.h">
       <Filter>头文件\utils</Filter>
     </ClInclude>
     <ClInclude Include="StringUtils.h">
       <Filter>头文件\utils</Filter>
     </ClInclude>
-    <ClInclude Include="IHutaoNative.h">
+    <ClInclude Include="WindowUtils.h">
+      <Filter>头文件\utils</Filter>
+    </ClInclude>
+    <ClInclude Include="HutaoNativeInterfaces.h">
       <Filter>头文件\core\interfaces</Filter>
     </ClInclude>
-    <ClInclude Include="IHutaoNativeLoopbackSupport.h">
-      <Filter>头文件\core\interfaces</Filter>
-    </ClInclude>
-    <ClInclude Include="HutaoString.h">
-      <Filter>头文件\core\impl</Filter>
-    </ClInclude>
-    <ClInclude Include="HutaoNativeLoopbackSupport.h">
-      <Filter>头文件\core\impl</Filter>
-    </ClInclude>
-    <ClInclude Include="HutaoNativeWindowSubclassCallback.h">
-      <Filter>头文件\core\struct</Filter>
-    </ClInclude>
-    <ClInclude Include="IHutaoNativeWindowSubclass.h">
-      <Filter>头文件\core\interfaces</Filter>
-    </ClInclude>
-    <ClInclude Include="IHutaoNativeWindowNonRude.h">
-      <Filter>头文件\core\interfaces</Filter>
-    </ClInclude>
-    <ClInclude Include="IHutaoNativeRegistryNotification.h">
-      <Filter>头文件\core\interfaces</Filter>
-    </ClInclude>
-    <ClInclude Include="IHutaoNativePhysicalDrive.h">
-      <Filter>头文件\core\interfaces</Filter>
-    </ClInclude>
-    <ClInclude Include="HutaoNativePhysicalDrive.h">
-      <Filter>头文件\core\impl</Filter>
-    </ClInclude>
-    <ClInclude Include="IHutaoString.h">
-      <Filter>头文件\core\interfaces</Filter>
-    </ClInclude>
-    <ClInclude Include="HutaoNativeDeviceCapabilities.h">
+    <ClInclude Include="FrameworkTheming.h">
       <Filter>头文件\core\impl</Filter>
     </ClInclude>
     <ClInclude Include="HutaoNative.h">
       <Filter>头文件\core\impl</Filter>
     </ClInclude>
-    <ClInclude Include="HutaoNativeRegistryNotification.h">
-      <Filter>头文件\core\impl</Filter>
-    </ClInclude>
-    <ClInclude Include="IHutaoNativeDeviceCapabilities.h">
-      <Filter>头文件\core\interfaces</Filter>
-    </ClInclude>
-    <ClInclude Include="IHutaoNativeLogicalDrive.h">
-      <Filter>头文件\core\interfaces</Filter>
-    </ClInclude>
-    <ClInclude Include="HutaoNativeLoggingCallback.h">
-      <Filter>头文件\core\struct</Filter>
-    </ClInclude>
-    <ClInclude Include="HutaoNativeMessageCallback.h">
-      <Filter>头文件\core\struct</Filter>
-    </ClInclude>
-    <ClInclude Include="WilCallbacksManager.h">
-      <Filter>头文件\core\internal</Filter>
-    </ClInclude>
-    <ClInclude Include="FailureInfo.h">
-      <Filter>头文件\core\struct</Filter>
-    </ClInclude>
-    <ClInclude Include="HutaoPrivateWindowsVersion.h">
-      <Filter>头文件\core\struct</Filter>
-    </ClInclude>
-    <ClInclude Include="IHutaoNativeFileSystem.h">
-      <Filter>头文件\core\interfaces</Filter>
-    </ClInclude>
-    <ClInclude Include="IHutaoNativeNotifyIcon.h">
-      <Filter>头文件\core\interfaces</Filter>
-    </ClInclude>
-    <ClInclude Include="IHutaoNativeHotKeyAction.h">
-      <Filter>头文件\core\interfaces</Filter>
-    </ClInclude>
-    <ClInclude Include="IHutaoNativeProcess.h">
-      <Filter>头文件\core\interfaces</Filter>
-    </ClInclude>
-    <ClInclude Include="HutaoNativeNotifyIcon.h">
-      <Filter>头文件\core\impl</Filter>
-    </ClInclude>
-    <ClInclude Include="HutaoNativeProcess.h">
-      <Filter>头文件\core\impl</Filter>
-    </ClInclude>
-    <ClInclude Include="HutaoNativeHotKeyAction.h">
+    <ClInclude Include="HutaoNativeDeviceCapabilities.h">
       <Filter>头文件\core\impl</Filter>
     </ClInclude>
     <ClInclude Include="HutaoNativeFileSystem.h">
       <Filter>头文件\core\impl</Filter>
     </ClInclude>
-    <ClInclude Include="IHutaoNativeInputLowLevelKeyboardSource.h">
-      <Filter>头文件\core\interfaces</Filter>
+    <ClInclude Include="HutaoNativeHotKeyAction.h">
+      <Filter>头文件\core\impl</Filter>
     </ClInclude>
     <ClInclude Include="HutaoNativeInputLowLevelKeyboardSource.h">
-      <Filter>头文件\core\interfaces</Filter>
+      <Filter>头文件\core\impl</Filter>
     </ClInclude>
-    <ClInclude Include="CustomImplements.h">
-      <Filter>头文件\core</Filter>
+    <ClInclude Include="HutaoNativeLogicalDrive.h">
+      <Filter>头文件\core\impl</Filter>
+    </ClInclude>
+    <ClInclude Include="HutaoNativeLoopbackSupport.h">
+      <Filter>头文件\core\impl</Filter>
+    </ClInclude>
+    <ClInclude Include="HutaoNativeNotifyIcon.h">
+      <Filter>头文件\core\impl</Filter>
+    </ClInclude>
+    <ClInclude Include="HutaoNativePhysicalDrive.h">
+      <Filter>头文件\core\impl</Filter>
+    </ClInclude>
+    <ClInclude Include="HutaoNativeProcess.h">
+      <Filter>头文件\core\impl</Filter>
+    </ClInclude>
+    <ClInclude Include="HutaoNativeRegistryNotification.h">
+      <Filter>头文件\core\impl</Filter>
     </ClInclude>
     <ClInclude Include="HutaoNativeWindowNonRude.h">
       <Filter>头文件\core\impl</Filter>
@@ -266,53 +209,20 @@
     <ClInclude Include="HutaoNativeWindowSubclass.h">
       <Filter>头文件\core\impl</Filter>
     </ClInclude>
-    <ClInclude Include="WindowUtils.h">
-      <Filter>头文件\utils</Filter>
-    </ClInclude>
-    <ClInclude Include="DllInjectionUtils.h">
-      <Filter>头文件\utils</Filter>
+    <ClInclude Include="HutaoString.h">
+      <Filter>头文件\core\impl</Filter>
     </ClInclude>
     <ClInclude Include="HotKeyCallbackManager.h">
       <Filter>头文件\core\internal</Filter>
     </ClInclude>
-    <ClInclude Include="HutaoNativeHotKeyBeforeSwitchCallback.h">
+    <ClInclude Include="WilCallbacksManager.h">
+      <Filter>头文件\core\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="FailureInfo.h">
       <Filter>头文件\core\struct</Filter>
     </ClInclude>
-    <ClInclude Include="HutaoNativeNotifyIconCallback.h">
+    <ClInclude Include="Theme.h">
       <Filter>头文件\core\struct</Filter>
-    </ClInclude>
-    <ClInclude Include="HutaoNativeExports.h">
-      <Filter>头文件</Filter>
-    </ClInclude>
-    <ClInclude Include="Error.h">
-      <Filter>头文件</Filter>
-    </ClInclude>
-    <ClInclude Include="HutaoNativeRegistryNotificationCallBack.h">
-      <Filter>头文件\core\struct</Filter>
-    </ClInclude>
-    <ClInclude Include="HutaoNativeHotKeyActionCallback.h">
-      <Filter>头文件\core\interfaces</Filter>
-    </ClInclude>
-    <ClInclude Include="IHutaoNativeFileSystem2.h">
-      <Filter>头文件\core\interfaces</Filter>
-    </ClInclude>
-    <ClInclude Include="IHutaoNativeFileSystem3.h">
-      <Filter>头文件\core\interfaces</Filter>
-    </ClInclude>
-    <ClInclude Include="IHutaoNativeFileSystem4.h">
-      <Filter>头文件\core\interfaces</Filter>
-    </ClInclude>
-    <ClInclude Include="pch.h">
-      <Filter>头文件</Filter>
-    </ClInclude>
-    <ClInclude Include="HutaoAString.h">
-      <Filter>头文件\core\impl</Filter>
-    </ClInclude>
-    <ClInclude Include="IHutaoNativeFileSystem6.h">
-      <Filter>头文件\core\interfaces</Filter>
-    </ClInclude>
-    <ClInclude Include="IHutaoNativeFileSystem5.h">
-      <Filter>头文件\core\interfaces</Filter>
     </ClInclude>
   </ItemGroup>
 </Project>

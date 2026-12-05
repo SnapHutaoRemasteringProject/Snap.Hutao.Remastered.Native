@@ -1,39 +1,38 @@
 ﻿#pragma once
 
-#include "IHutaoNativeProcess.h"
-#include "Types.h"
-#include "CustomImplements.h"
-#include <Windows.h>
+#include "pch.h"
 
-class HutaoNativeProcess : public hutao::CustomImplements<
-    HutaoNativeProcess,
-    IHutaoNativeProcess>
+namespace hutao
 {
-public:
-    HutaoNativeProcess();
-    HutaoNativeProcess(HutaoNativeProcessStartInfo info);
-    ~HutaoNativeProcess();
+    class HutaoNativeProcess : public Microsoft::WRL::RuntimeClass<
+        Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
+        IAgileObject,
+        IHutaoNativeProcess>
+    {
+    public:
+        explicit HutaoNativeProcess(HutaoNativeProcessStartInfo info);
 
-    // IHutaoNativeProcess methods
-    virtual HRESULT __stdcall Start() override;
-    virtual HRESULT __stdcall ResumeMainThread() override;
-    virtual HRESULT __stdcall WaitForExit() override;
-    virtual HRESULT __stdcall Kill() override;
-    virtual HRESULT __stdcall GetId(uint* id) override;
-    virtual HRESULT __stdcall GetProcessHandle(long long* hProcess) override;
-    virtual HRESULT __stdcall GetMainWindowHandle(long long* hWnd) override;
-    virtual HRESULT __stdcall GetExitCodeProcess(BOOL* isRunning, uint* exitCode) override;
+        HRESULT __stdcall Start() override;
+        HRESULT __stdcall ResumeMainThread() override;
+        HRESULT __stdcall WaitForExit() override;
+        HRESULT __stdcall Kill() override;
+        HRESULT __stdcall GetId(uint* id) override;
+        HRESULT __stdcall GetProcessHandle(long long* hProcess) override;
+        HRESULT __stdcall GetMainWindowHandle(long long* hWnd) override;
+        HRESULT __stdcall GetExitCodeProcess(BOOL* isRunning, uint* exitCode) override;
 
-    // 设置启动信息
-    void SetStartInfo(const HutaoNativeProcessStartInfo& startInfo);
+    private:
+        static BOOL CALLBACK EnumMainWindow(HWND hWnd, LPARAM lParam);
 
-private:
-    HutaoNativeProcessStartInfo m_startInfo;
-    PROCESS_INFORMATION m_processInfo;
-    bool m_started;
-    bool m_exited;
-    DWORD m_exitCode;
+        std::wstring m_applicationName;
+        std::wstring m_commandLine;
+        std::wstring m_currentDirectory;
+        BOOL m_inheritHandles{ FALSE };
+        DWORD m_creationFlags{ 0 };
 
-    void Cleanup();
-    BOOL CreateProcessInternal();
-};
+        wil::unique_handle m_process;
+        wil::unique_handle m_thread;
+        DWORD m_processId{ 0 };
+        DWORD m_threadId{ 0 };
+    };
+}

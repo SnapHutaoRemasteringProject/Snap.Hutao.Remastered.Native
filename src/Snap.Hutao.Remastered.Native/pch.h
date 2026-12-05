@@ -1,20 +1,44 @@
 ﻿#pragma once
 
-// Windows SDK headers
 #include <Windows.h>
+#include <unknwn.h>
 #include <hstring.h>
-#include <winternl.h>
-#include <winrt/base.h>
+#include <netfw.h>
+#include <shellapi.h>
+#include <shlobj.h>
+#include <shobjidl.h>
+#include <commctrl.h>
+#include <taskschd.h>
+#include <appmodel.h>
+#include <lmcons.h>
+#include <sddl.h>
+#include <winioctl.h>
+#include <propvarutil.h>
+#include <propsys.h>
 
-// Standard library headers
+#include <wil/com.h>
+#include <wil/registry.h>
+#include <wil/resource.h>
+#include <wil/result.h>
+
+#include <wrl/client.h>
+#include <wrl/implements.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
+#include <ctime>
+#include <functional>
+#include <intrin.h>
 #include <memory>
+#include <mutex>
+#include <string>
+#include <string_view>
 #include <vector>
 
-// Project common headers
 #include "types.h"
-#include "Error.h"
-#include "CustomImplements.h"
-#include "HutaoString.h"
-#include "HutaoAString.h"
+#include "FailureInfo.h"
+#include "HutaoNativeInterfaces.h"
