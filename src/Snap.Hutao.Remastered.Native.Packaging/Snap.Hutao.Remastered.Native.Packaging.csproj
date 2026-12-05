@@ -16,6 +16,7 @@
 		<DevelopmentDependency>true</DevelopmentDependency>
 
 		<TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);IncludeNativeOutputsInPackage</TargetsForTfmSpecificContentInPackage>
+		<NativePlatform Condition="'$(NativePlatform)' == ''">x64</NativePlatform>
 	</PropertyGroup>
 
 	<ItemGroup>
@@ -27,7 +28,7 @@
 
 	<Target Name="IncludeNativeOutputsInPackage">
 		<ItemGroup>
-			<TfmSpecificPackageFile Include="..\Snap.Hutao.Remastered.Native\$(Platform)\$(Configuration)\*.dll">
+			<TfmSpecificPackageFile Include="..\Snap.Hutao.Remastered.Native\$(NativePlatform)\$(Configuration)\*.dll">
 				<PackagePath>runtimes\win-x64\native</PackagePath>
 			</TfmSpecificPackageFile>
 		</ItemGroup>
